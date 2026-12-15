@@ -36,6 +36,28 @@ class SqlCatalogRepository:
             query = query.where(present if available else ~present)
         return self.session.execute(query).mappings().all()
 
+    def decision_candidates(self, category_id, offer_class):
+        joined = plants.outerjoin(characteristics, plants.c.id == characteristics.c.plant_id)
+        rows = self.session.execute(select(plants, characteristics).select_from(joined).where(
+            plants.c.category_id == category_id, plants.c.status == "ACTIVE",
+        ).order_by(plants.c.id)).mappings()
+        candidates = {}
+        for row in rows:
+            candidate = {column.name: row[column] for column in plants.c}
+            candidate["characteristics"] = (
+                {column.name: row[column] for column in characteristics.c}
+                if row[characteristics.c.plant_id] is not None else None
+            )
+            candidate["offers"] = []
+            candidates[candidate["id"]] = candidate
+        if candidates:
+            matched_offers = self.session.execute(select(offers).where(
+                offers.c.class_code == offer_class, offers.c.plant_id.in_(candidates),
+            ).order_by(offers.c.id)).mappings()
+            for row in matched_offers:
+                candidates[row["plant_id"]]["offers"].append(dict(row))
+        return list(candidates.values())
+
     def detail(self, plant):
         plant_id = plant["id"]
         result = dict(plant)
@@ -69,7 +91,8 @@ class SqlCatalogRepository:
     def replace_characteristics(self, plant_id, data):
         self.session.execute(delete(characteristics).where(characteristics.c.plant_id == plant_id))
         if data is not None:
-            self.session.execute(insert(characteristics).values(plant_id=plant_id, **data))
+            values = {"site_constraints": {}, **data}
+            self.session.execute(insert(characteristics).values(plant_id=plant_id, **values))
 
     def replace_offers(self, plant_id, data):
         current = {row.sku: row.id for row in self.session.execute(

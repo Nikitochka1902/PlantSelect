@@ -17,7 +17,9 @@ from starlette.exceptions import HTTPException
 
 from plantselect.api.assessment import router as assessment_router
 from plantselect.api.catalog import router as catalog_router
+from plantselect.api.garden import router as garden_router
 from plantselect.api.identity import LoginLimiter, router
+from plantselect.api.recommendations import router as recommendation_router
 from plantselect.infrastructure.transactions import OutboxDispatcher, SqlUnitOfWork
 from plantselect.messaging import MessageBus
 from plantselect.modules.assessment.application import (
@@ -25,6 +27,10 @@ from plantselect.modules.assessment.application import (
 )
 from plantselect.modules.catalog.application import AddPlant, CatalogService, SaveCategory, UpdatePlant
 from plantselect.modules.catalog.domain import CatalogError
+from plantselect.modules.decision.application import CalculateRecommendation, RecommendationService, RerunRecommendation
+from plantselect.modules.decision.lifecycle import DecisionError
+from plantselect.modules.garden.application import GardenService, SaveGardenProfile, SavePreferenceProfile
+from plantselect.modules.garden.domain import GardenError
 from plantselect.modules.identity.application import (
     BootstrapAdmin, IdentityService, Login, Logout, Register, SetRoles,
 )
@@ -56,6 +62,8 @@ class Services:
     dispatcher: OutboxDispatcher
     catalog: CatalogService
     assessments: AssessmentService
+    garden: GardenService
+    recommendations: RecommendationService
 
 
 def compose(settings):
@@ -68,6 +76,10 @@ def compose(settings):
     identity = IdentityService(unit_of_work, Argon2Passwords())
     catalog = CatalogService(unit_of_work)
     assessments = AssessmentService(unit_of_work)
+    garden = GardenService(unit_of_work)
+    read_engine = engine.execution_options(isolation_level="REPEATABLE READ", postgresql_readonly=True)
+    snapshot_unit_of_work = partial(SqlUnitOfWork, sessionmaker(read_engine))
+    recommendations = RecommendationService(unit_of_work, snapshot_unit_of_work)
     dispatcher = OutboxDispatcher(sessions)
     bus = MessageBus(unit_of_work, dispatcher)
     for command, handler in (
@@ -78,9 +90,22 @@ def compose(settings):
         (SaveCategory, catalog.save_category), (PublishSet, assessments.publish_set),
         (PublishScale, assessments.publish_scale),
         (SubmitAssessment, assessments.submit), (ReviseAssessment, assessments.revise),
+        (SaveGardenProfile, garden.save_garden), (SavePreferenceProfile, garden.save_preference),
+        (CalculateRecommendation, recommendations.calculate), (RerunRecommendation, recommendations.rerun),
     ):
         bus.register(command, handler)
-    return Services(engine, bus, identity, dispatcher, catalog, assessments)
+    return Services(engine, bus, identity, dispatcher, catalog, assessments, garden, recommendations)
+
+
+async def purge_guest_results(recommendations, stop):
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=60)
+        except TimeoutError:
+            try:
+                await asyncio.to_thread(recommendations.purge_expired)
+            except SQLAlchemyError:
+                logger.warning("Guest recommendation cleanup deferred")
 
 
 async def poll_outbox(dispatcher, stop):
@@ -113,16 +138,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app):
         stop = asyncio.Event()
         worker = asyncio.create_task(poll_outbox(services.dispatcher, stop))
+        cleanup = asyncio.create_task(purge_guest_results(services.recommendations, stop))
         try:
             yield
         finally:
             stop.set()
             try:
-                await worker
+                await asyncio.gather(worker, cleanup)
             finally:
                 services.engine.dispose()
 
-    app = FastAPI(title="PlantSelect API", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="PlantSelect API", version="0.5.0", lifespan=lifespan)
     app.state.bus = services.bus
     app.state.identity = services.identity
     app.state.secure_cookies = settings.secure_cookies
@@ -132,6 +158,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(catalog_router)
     app.include_router(assessment_router)
+    app.state.garden = services.garden
+    app.state.recommendations = services.recommendations
+    app.include_router(garden_router)
+    app.include_router(recommendation_router)
 
     @app.get("/health/live")
     def live():
@@ -143,9 +173,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             connection.execute(text("SELECT 1 FROM outbox_messages LIMIT 1"))
         return {"status": "ok"}
 
+    @app.exception_handler(DecisionError)
+    @app.exception_handler(GardenError)
     @app.exception_handler(CatalogError)
     @app.exception_handler(IdentityError)
-    async def domain_error(_: Request, error: IdentityError | CatalogError):
+    async def domain_error(_: Request, error: IdentityError | CatalogError | DecisionError | GardenError):
         headers = {"Retry-After": "60"} if error.status == 429 else None
         return problem(error.status, error.code, str(error), headers=headers)
 

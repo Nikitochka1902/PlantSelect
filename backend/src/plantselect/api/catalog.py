@@ -55,6 +55,7 @@ class CategoryRead(CategoryInput):
 
 
 class SiteConstraints(Schema):
+    purposes: list[Name] | None = Field(default=None, max_length=30)
     light_preferred: list[Literal["SUN", "PARTIAL_SHADE", "SHADE"]] | None = None
     light_allowed: list[Literal["SUN", "PARTIAL_SHADE", "SHADE"]] | None = None
     soil_preferred: list[Name] | None = None

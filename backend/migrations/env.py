@@ -6,6 +6,8 @@ from sqlalchemy import create_engine
 from plantselect.infrastructure.database import metadata
 from plantselect.modules.catalog import schema as catalog_schema
 from plantselect.modules.assessment import schema as assessment_schema
+from plantselect.modules.garden import schema as garden_schema
+from plantselect.modules.decision import schema as decision_schema
 
 
 url = context.config.attributes.get("database_url") or os.environ["PLANTSELECT_DATABASE_URL"]

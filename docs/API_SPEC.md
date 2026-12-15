@@ -36,16 +36,23 @@
 | GET, POST /garden-profiles | Покупатель | GET cursor, POST name/conditions | 200 список или 201 GardenProfile, 422 |
 | GET, PATCH, DELETE /garden-profiles/{id} | Владелец | PATCH поля и expectedVersion, DELETE If-Match | 200 GardenProfile или 204 архив, 404/409/422 |
 | GET, POST /preference-profiles | Покупатель | GET gardenId, POST gardenId/setId/settings/weights | 200 список или 201 PreferenceProfile, 404/422 |
-| PATCH /preference-profiles/{id} | Владелец | settings, weights, expectedVersion | 200 PreferenceProfile, 404/409/422 |
-| POST /recommendations | Все | mode, setId, offerClass, gardenId или inline, preferenceId или overrides, v? | 201 Recommendation, включая EMPTY, 404/409/422 |
-| GET /recommendations | Покупатель, админ | cursor, outcome | 200 своя история, админ видит служебную статистику |
+| GET, PATCH, DELETE /preference-profiles/{id} | Владелец | PATCH settings, weights, expectedVersion, DELETE If-Match | 200 PreferenceProfile или 204 архив, 404/409/422 |
+| POST /recommendations | Гость или покупатель | mode, setId, offerClass или класс сохранённого пресета, gardenId либо inline либо preferenceId, overrides?, v? | 201 Recommendation, включая EMPTY; 200 повтор по ключу, 404/409/422 |
+| GET /recommendations | Покупатель | cursor, outcome | 200 своя история |
+| GET /admin/recommendations/statistics | Админ | — | 200 агрегированные количества по исходам |
 | GET /recommendations/{id} | Владелец или токен | id | 200 Recommendation, 404 |
 | GET /recommendations/{id}/trace | Владелец или токен | id | 200 Trace, 404 |
-| POST /recommendations/{id}/sensitivity | Владелец или токен | scenarios с v и/или weights, максимум 50 | 200 сравнение, 404/422 |
+| POST /recommendations/{id}/sensitivity — этап 8 | Владелец или токен | scenarios с v и/или weights, максимум 50 | 200 сравнение, 404/422 |
 | POST /recommendations/{id}/rerun | Владелец | source SNAPSHOT или LIVE | 201 Recommendation, 404/409/422 |
 | GET, POST /plants/transfer | Админ | GET format/cursor/limit, POST records либо csv и dryRun | 200 экспорт или отчёт импорта, 409/422 |
 
 UserPublic содержит id/email/roles/version, PlantCard — id/species/cultivar/categoryId, PlantDetail дополняет их characteristics/offers/images/version. Category и ScaleVersion содержат ID, код, версию или признак активности и версионируемое содержимое. PreferenceProfile и GardenProfile добавляют id/version к данным запроса. Для импорта сначала валидируется весь пакет и показываются ошибки по строкам, применение идёт командами по агрегатам с итогом по каждой записи. Маршрут transfer объявляется перед маршрутом по id.
+
+Профили возвращают ETag с номером версии. Для архивирования передаётся If-Match. PATCH условий и настроек объединяет только переданные поля. Явный null очищает необязательное значение. Поле weights в PATCH пресета заменяет карту переопределений целиком.
+
+При запуске inline содержит объект условий участка, такой же как conditions в профиле. Если переданы и gardenId, и preferenceId, пресет должен принадлежать этому участку. overrides содержит settings и weights; при запуске обе карты дополняют сохранённый пресет. Для выключения критерия передайте 0. Для DEMO используется явный режим RESEARCH.
+
+Ключ Idempotency-Key действует для покупателя и одной операции. Повтор с тем же телом и ключом возвращает сохранённый результат со статусом 200. Использование ключа для другого запроса возвращает 409. Трасса включает snapshotHash, который сохраняется при повторе SNAPSHOT. LIVE создаёт новый снимок с актуальными данными.
 
 ## Концептуальные примеры
 

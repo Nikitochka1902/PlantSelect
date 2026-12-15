@@ -155,10 +155,15 @@ class SqlAssessmentRepository:
         return self.session.execute(query).mappings().all()
 
     def panel_ratings(self, *, set_id, plant_ids, expert_ids, provenance):
+        if not plant_ids or not expert_ids:
+            return []
         query = select(assessments.c.plant_id, assessments.c.criterion_id,
                        assessments.c.expert_id, assessments.c.id, assessments.c.version,
-                       terms.c.ordinal, terms.c.value).select_from(self._latest().join(
+                       terms.c.ordinal, terms.c.value, revisions.c.scale_id, revisions.c.term_code,
+                       revisions.c.source, revisions.c.comment, revisions.c.provenance,
+                       revisions.c.created_at.label("revised_at")).select_from(self._latest().join(
             terms, and_(terms.c.scale_id == revisions.c.scale_id, terms.c.code == revisions.c.term_code)
         )).where(assessments.c.set_id == set_id, assessments.c.plant_id.in_(plant_ids),
                  assessments.c.expert_id.in_(expert_ids), revisions.c.provenance == provenance)
-        return self.session.execute(query.order_by(assessments.c.expert_id)).mappings().all()
+        return self.session.execute(query.order_by(assessments.c.plant_id, assessments.c.criterion_id,
+                                                   assessments.c.expert_id)).mappings().all()
