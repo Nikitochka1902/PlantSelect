@@ -15,9 +15,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException
 
+from plantselect.api.assessment import router as assessment_router
+from plantselect.api.catalog import router as catalog_router
 from plantselect.api.identity import LoginLimiter, router
 from plantselect.infrastructure.transactions import OutboxDispatcher, SqlUnitOfWork
 from plantselect.messaging import MessageBus
+from plantselect.modules.assessment.application import (
+    AssessmentService, PublishScale, PublishSet, ReviseAssessment, SubmitAssessment,
+)
+from plantselect.modules.catalog.application import AddPlant, CatalogService, SaveCategory, UpdatePlant
+from plantselect.modules.catalog.domain import CatalogError
 from plantselect.modules.identity.application import (
     BootstrapAdmin, IdentityService, Login, Logout, Register, SetRoles,
 )
@@ -47,6 +54,8 @@ class Services:
     bus: MessageBus
     identity: IdentityService
     dispatcher: OutboxDispatcher
+    catalog: CatalogService
+    assessments: AssessmentService
 
 
 def compose(settings):
@@ -57,15 +66,21 @@ def compose(settings):
     sessions = sessionmaker(engine)
     unit_of_work = partial(SqlUnitOfWork, sessions)
     identity = IdentityService(unit_of_work, Argon2Passwords())
+    catalog = CatalogService(unit_of_work)
+    assessments = AssessmentService(unit_of_work)
     dispatcher = OutboxDispatcher(sessions)
     bus = MessageBus(unit_of_work, dispatcher)
     for command, handler in (
         (Register, identity.register), (Login, identity.login),
         (Logout, identity.logout), (SetRoles, identity.set_roles),
         (BootstrapAdmin, identity.bootstrap_admin),
+        (AddPlant, catalog.add_plant), (UpdatePlant, catalog.update_plant),
+        (SaveCategory, catalog.save_category), (PublishSet, assessments.publish_set),
+        (PublishScale, assessments.publish_scale),
+        (SubmitAssessment, assessments.submit), (ReviseAssessment, assessments.revise),
     ):
         bus.register(command, handler)
-    return Services(engine, bus, identity, dispatcher)
+    return Services(engine, bus, identity, dispatcher, catalog, assessments)
 
 
 async def poll_outbox(dispatcher, stop):
@@ -107,12 +122,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             finally:
                 services.engine.dispose()
 
-    app = FastAPI(title="PlantSelect API", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="PlantSelect API", version="0.4.0", lifespan=lifespan)
     app.state.bus = services.bus
     app.state.identity = services.identity
     app.state.secure_cookies = settings.secure_cookies
     app.state.auth_limiter = LoginLimiter()
+    app.state.catalog = services.catalog
+    app.state.assessments = services.assessments
     app.include_router(router)
+    app.include_router(catalog_router)
+    app.include_router(assessment_router)
 
     @app.get("/health/live")
     def live():
@@ -124,8 +143,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             connection.execute(text("SELECT 1 FROM outbox_messages LIMIT 1"))
         return {"status": "ok"}
 
+    @app.exception_handler(CatalogError)
     @app.exception_handler(IdentityError)
-    async def identity_error(_: Request, error: IdentityError):
+    async def domain_error(_: Request, error: IdentityError | CatalogError):
         headers = {"Retry-After": "60"} if error.status == 429 else None
         return problem(error.status, error.code, str(error), headers=headers)
 

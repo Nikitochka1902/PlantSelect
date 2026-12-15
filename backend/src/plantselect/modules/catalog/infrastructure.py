@@ -1,0 +1,96 @@
+from uuid import uuid4
+
+from sqlalchemy import delete, insert, select, update
+
+from plantselect.modules.catalog.schema import categories, characteristics, images, offers, plants
+
+
+class SqlCatalogRepository:
+    def __init__(self, session):
+        self.session = session
+
+    def category(self, category_id, *, lock=False):
+        query = select(categories).where(categories.c.id == category_id)
+        return self.session.execute(query.with_for_update() if lock else query).mappings().one_or_none()
+
+    def categories(self, cursor, limit):
+        query = select(categories).where(categories.c.active).order_by(categories.c.id).limit(limit)
+        if cursor:
+            query = query.where(categories.c.id > cursor)
+        return self.session.execute(query).mappings().all()
+
+    def plant(self, plant_id, *, lock=False):
+        query = select(plants).where(plants.c.id == plant_id)
+        return self.session.execute(query.with_for_update() if lock else query).mappings().one_or_none()
+
+    def page(self, *, cursor, limit, category_id=None, available=None, internal=False):
+        query = select(plants).join(categories).order_by(plants.c.id).limit(limit)
+        if not internal:
+            query = query.where(plants.c.status == "ACTIVE", categories.c.active)
+        if cursor:
+            query = query.where(plants.c.id > cursor)
+        if category_id:
+            query = query.where(plants.c.category_id == category_id)
+        if available is not None:
+            present = select(offers.c.id).where(offers.c.plant_id == plants.c.id, offers.c.available).exists()
+            query = query.where(present if available else ~present)
+        return self.session.execute(query).mappings().all()
+
+    def detail(self, plant):
+        plant_id = plant["id"]
+        result = dict(plant)
+        result["characteristics"] = self.session.execute(select(characteristics).where(
+            characteristics.c.plant_id == plant_id
+        )).mappings().one_or_none()
+        result["offers"] = self.session.execute(select(offers).where(
+            offers.c.plant_id == plant_id
+        ).order_by(offers.c.sku)).mappings().all()
+        result["images"] = self.session.execute(select(images).where(
+            images.c.plant_id == plant_id
+        ).order_by(images.c.position)).mappings().all()
+        return result
+
+    def insert_category(self, values):
+        return self.session.execute(insert(categories).values(**values).returning(categories)).mappings().one()
+
+    def update_category(self, category_id, values):
+        return self.session.execute(update(categories).where(
+            categories.c.id == category_id
+        ).values(**values).returning(categories)).mappings().one()
+
+    def insert_plant(self, values):
+        return self.session.execute(insert(plants).values(**values).returning(plants)).mappings().one()
+
+    def update_plant(self, plant_id, values):
+        return self.session.execute(update(plants).where(
+            plants.c.id == plant_id
+        ).values(**values).returning(plants)).mappings().one()
+
+    def replace_characteristics(self, plant_id, data):
+        self.session.execute(delete(characteristics).where(characteristics.c.plant_id == plant_id))
+        if data is not None:
+            self.session.execute(insert(characteristics).values(plant_id=plant_id, **data))
+
+    def replace_offers(self, plant_id, data):
+        current = {row.sku: row.id for row in self.session.execute(
+            select(offers.c.sku, offers.c.id).where(offers.c.plant_id == plant_id)
+        )}
+        kept = {item["sku"] for item in data}
+        if current.keys() - kept:
+            self.session.execute(delete(offers).where(
+                offers.c.plant_id == plant_id, offers.c.sku.in_(current.keys() - kept)
+            ))
+        for item in data:
+            if item["sku"] in current:
+                self.session.execute(update(offers).where(
+                    offers.c.id == current[item["sku"]]
+                ).values(**item))
+            else:
+                self.session.execute(insert(offers).values(id=uuid4(), plant_id=plant_id, **item))
+
+    def replace_images(self, plant_id, data):
+        self.session.execute(delete(images).where(images.c.plant_id == plant_id))
+        if data:
+            self.session.execute(insert(images), [
+                dict(item, id=uuid4(), plant_id=plant_id, position=index) for index, item in enumerate(data)
+            ])

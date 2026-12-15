@@ -8,6 +8,8 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from plantselect.infrastructure.database import handled_messages, outbox_messages
+from plantselect.modules.catalog.infrastructure import SqlCatalogRepository
+from plantselect.modules.assessment.infrastructure import SqlAssessmentRepository
 from plantselect.modules.identity.infrastructure import SqlIdentityRepository
 
 
@@ -22,6 +24,8 @@ class SqlUnitOfWork:
     def __enter__(self):
         self.session = self.sessions()
         self.identity = SqlIdentityRepository(self.session)
+        self.catalog = SqlCatalogRepository(self.session)
+        self.assessments = SqlAssessmentRepository(self.session)
         self.event_ids = []
         return self
 

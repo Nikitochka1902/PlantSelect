@@ -1,20 +1,16 @@
-import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, insert, select, text, update
-from sqlalchemy.engine import make_url
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from plantselect.bootstrap import Settings, compose, create_app
+from plantselect.bootstrap import compose, create_app
 from plantselect.infrastructure.database import auth_sessions, handled_messages, outbox_messages, user_roles, users
 from plantselect.infrastructure.transactions import OutboxDispatcher, SqlUnitOfWork
 from plantselect.messaging import Event, MessageBus
@@ -23,32 +19,6 @@ from plantselect.modules.identity.domain import EmailTaken, Principal, Role, Ver
 
 
 PASSWORD = "a test password 2026"
-PROJECT = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture
-def database():
-    raw = os.getenv("PLANTSELECT_TEST_DATABASE_URL")
-    if not raw:
-        pytest.skip("Set PLANTSELECT_TEST_DATABASE_URL for PostgreSQL integration tests")
-    url = make_url(raw)
-    schema = f"plantselect_test_{uuid4().hex}"
-    admin_engine = create_engine(url)
-    with admin_engine.begin() as connection:
-        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-    scoped = url.update_query_dict({"options": f"-csearch_path={schema}"})
-    settings = Settings(scoped.render_as_string(hide_password=False))
-    migration = Config(str(PROJECT / "backend" / "alembic.ini"))
-    migration.attributes["database_url"] = settings.database_url
-    engine = create_engine(scoped)
-    try:
-        command.upgrade(migration, "head")
-        yield settings, engine, migration
-    finally:
-        engine.dispose()
-        with admin_engine.begin() as connection:
-            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-        admin_engine.dispose()
 
 
 def credentials(email):

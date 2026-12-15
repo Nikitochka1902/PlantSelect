@@ -4,6 +4,8 @@ from alembic import context
 from sqlalchemy import create_engine
 
 from plantselect.infrastructure.database import metadata
+from plantselect.modules.catalog import schema as catalog_schema
+from plantselect.modules.assessment import schema as assessment_schema
 
 
 url = context.config.attributes.get("database_url") or os.environ["PLANTSELECT_DATABASE_URL"]

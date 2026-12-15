@@ -20,16 +20,18 @@
 | GET /users | Админ | status, role, cursor | 200 список UserPublic |
 | PATCH /users/{id}/roles | Админ | roles, expectedVersion | 200 UserPublic, 404/409/422 |
 | GET /plants | Все | categoryId, available, cursor | 200 список PlantCard, 422 |
+| GET /admin/plants/{id} | Админ | id | 200 PlantDetail с любым статусом, 404 |
 | GET /plants/{id} | Все | id | 200 PlantDetail, 404 |
-| POST /plants | Админ | species, cultivar, categoryId | 201 PlantDetail, 409/422 |
+| POST /plants | Админ | species, cultivar, categoryId, source, tradeName? | 201 PlantDetail, 409/422 |
 | PATCH /plants/{id} | Админ | status, characteristics, offers, expectedVersion | 200 PlantDetail, 404/409/422 |
 | GET, POST /categories | Все для GET, админ для POST | GET cursor, POST code/name | 200 список Category или 201 Category, 409/422 |
 | PATCH /categories/{id} | Админ | name, active, expectedVersion | 200 Category, 404/409/422 |
-| GET, POST /criteria/sets | Все для GET, админ для POST | GET categoryId, POST categoryId/items/weightScaleId/panelId | 200 опубликованные версии, 201 CriterionSet, 409/422 |
+| GET, POST /criteria/sets | Все для GET, админ для POST | GET categoryId, POST categoryId/provenance/expertIds/ratingScaleId?/weightScaleId? | 200 опубликованные версии, 201 CriterionSet, 409/422 |
 | GET, POST /linguistic-scales | Все для GET, админ для POST | GET purpose, POST code/purpose/terms | 200 опубликованные ScaleVersion, 201 ScaleVersion, 409/422 |
 | GET /expert-assessments | Эксперт или админ | plantId, criterionId, cursor | 200 свои ревизии для эксперта, все для админа |
+| GET /expert-assessments/{id}/revisions | Эксперт-автор или админ | id | 200 список ревизий, 404 |
 | GET /expert-assessments/coverage | Эксперт или админ | setId, cursor | 200 сводка заполненности по сортам и критериям |
-| POST /expert-assessments | Эксперт | plantId, criterionVersionId, scaleVersionId, term, source, comment | 201 AssessmentRevision, 409/422 |
+| POST /expert-assessments | Эксперт | setId, plantId, criterionVersionId, scaleVersionId, term, source, comment | 201 AssessmentRevision, 409/422 |
 | PATCH /expert-assessments/{id} | Эксперт-автор | term, source, comment, expectedVersion | 200 AssessmentRevision, 404/409/422 |
 | GET, POST /garden-profiles | Покупатель | GET cursor, POST name/conditions | 200 список или 201 GardenProfile, 422 |
 | GET, PATCH, DELETE /garden-profiles/{id} | Владелец | PATCH поля и expectedVersion, DELETE If-Match | 200 GardenProfile или 204 архив, 404/409/422 |
@@ -41,7 +43,7 @@
 | GET /recommendations/{id}/trace | Владелец или токен | id | 200 Trace, 404 |
 | POST /recommendations/{id}/sensitivity | Владелец или токен | scenarios с v и/или weights, максимум 50 | 200 сравнение, 404/422 |
 | POST /recommendations/{id}/rerun | Владелец | source SNAPSHOT или LIVE | 201 Recommendation, 404/409/422 |
-| GET, POST /plants/transfer | Админ | GET format, POST JSON с records либо CSV и dryRun | 200 экспорт или отчёт импорта, 409/422 |
+| GET, POST /plants/transfer | Админ | GET format/cursor/limit, POST records либо csv и dryRun | 200 экспорт или отчёт импорта, 409/422 |
 
 UserPublic содержит id/email/roles/version, PlantCard — id/species/cultivar/categoryId, PlantDetail дополняет их characteristics/offers/images/version. Category и ScaleVersion содержат ID, код, версию или признак активности и версионируемое содержимое. PreferenceProfile и GardenProfile добавляют id/version к данным запроса. Для импорта сначала валидируется весь пакет и показываются ошибки по строкам, применение идёт командами по агрегатам с итогом по каждой записи. Маршрут transfer объявляется перед маршрутом по id.
 
@@ -68,7 +70,7 @@ ID в примерах сокращены для читаемости. Проф�
 Оценка, POST /expert-assessments:
 
 ```json
-{"plantId":"plant-1","criterionVersionId":"c3-v1","scaleVersionId":"rating-v1","term":"G","source":"Наблюдения в питомнике, сезон 2025","comment":"Сохраняет выразительную форму куста к концу сезона."}
+{"setId":"set-v1","plantId":"plant-1","criterionVersionId":"c3-v1","scaleVersionId":"rating-v1","term":"G","source":"Наблюдения в питомнике, сезон 2025","comment":"Сохраняет выразительную форму куста к концу сезона."}
 ```
 
 Запуск, POST /recommendations:
