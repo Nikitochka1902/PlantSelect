@@ -1,0 +1,213 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Кликабельный прототип PlantSelect для подбора гортензий">
+  <title>PlantSelect — каталог гортензий</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="example.js" defer></script>
+  <script src="prototype.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">К содержанию</a>
+  <header class="site-header">
+    <div class="shell header-layout">
+      <a class="brand" href="#catalog" aria-label="PlantSelect, каталог">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-7m0 2C7 15 4 12 4 6c5 0 8 3 8 7m0 4c0-6 3-10 8-11 0 5-2 9-8 9"/></svg></span>
+        PlantSelect
+      </a>
+      <nav class="main-nav" aria-label="Основное меню">
+        <a data-nav="catalog" href="#catalog">Каталог</a>
+        <a data-nav="wizard" href="#wizard">Подбор</a>
+        <a href="workspace.html#gardens">Мой сад</a>
+      </nav>
+      <a class="button button-outline login" href="workspace.html#login">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg>
+        Войти
+      </a>
+    </div>
+  </header>
+
+  <main id="main" class="shell main-shell" tabindex="-1">
+    <section data-screen="catalog" aria-labelledby="catalog-title">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-content">
+          <h1 id="hero-title" tabindex="-1">Гортензии<br>для вашего сада</h1>
+          <p>Подберите сорт по условиям участка, бюджету и тому, что важно именно вам.</p>
+          <a class="button button-lime" href="#wizard">Начать подбор <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <section class="catalog-section" aria-labelledby="catalog-title">
+        <div class="section-title">
+          <div>
+            <h2 id="catalog-title">Каталог сортов</h2>
+            <p>Гортензии метельчатые · демонстрационные предложения</p>
+          </div>
+          <label class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+            <span class="visually-hidden">Поиск по названию сорта</span>
+            <input id="catalog-search" type="search" placeholder="Поиск по названию" autocomplete="off">
+          </label>
+        </div>
+        <div class="catalog-filters">
+          <div class="chips" aria-label="Фильтры каталога">
+            <button type="button" class="chip" data-filter="all" aria-pressed="true">Все сорта</button>
+            <button type="button" class="chip" data-filter="budget" aria-pressed="false">До 1 500 ₽</button>
+            <button type="button" class="chip" data-filter="stock" aria-pressed="false">В наличии</button>
+          </div>
+          <output id="catalog-count" aria-live="polite"></output>
+        </div>
+        <div class="plant-grid" id="plant-grid"></div>
+        <div class="notice" id="catalog-empty" hidden>
+          <p>Нет сортов для этого запроса.</p>
+          <button type="button" class="button button-outline" id="clear-catalog">Сбросить фильтры</button>
+        </div>
+      </section>
+    </section>
+
+    <section data-screen="wizard" aria-labelledby="wizard-title" hidden>
+      <a class="back-link" href="#catalog">← Каталог</a>
+      <div class="page-heading">
+        <h1 id="wizard-title" tabindex="-1">Подбор для вашего сада</h1>
+        <p>Укажите условия, ограничения и критерии. Прототип покажет пример результата.</p>
+      </div>
+      <div class="layout-wizard">
+        <form id="wizard-form" class="panel wizard-panel" novalidate>
+          <ol class="steps" aria-label="Шаги подбора">
+            <li><button type="button" data-step="0" aria-current="step"><span>1</span> Участок</button></li>
+            <li><button type="button" data-step="1" disabled><span>2</span> Ограничения</button></li>
+            <li><button type="button" data-step="2" disabled><span>3</span> Критерии</button></li>
+          </ol>
+          <p id="wizard-error" class="inline-error" role="alert" hidden></p>
+          <fieldset id="step-0" class="step-content">
+            <legend>Условия участка</legend>
+            <p class="field-help">Возьмите условия из примера или укажите свои.</p>
+            <div class="fields">
+              <label>Категория <select name="category"><option>Гортензии метельчатые</option></select></label>
+              <label>Минимум зимой, °C <input id="winter" name="winter" type="number" step="1" min="-80" max="20" value="-20"></label>
+              <label>Освещённость <select name="light"><option>Полутень</option><option>Солнце</option><option>Тень</option><option>Не указано</option></select></label>
+              <label>Почва <select name="soil"><option>Суглинок</option><option>Глина</option><option>Песок</option><option>Не указано</option></select></label>
+              <label>Кислотность, pH <input id="ph" name="ph" type="number" step="0.1" min="0" max="14" value="6"></label>
+              <label>Влажность <select name="moisture"><option>Умеренная</option><option>Влажная</option><option>Сухая</option><option>Не указана</option></select></label>
+            </div>
+          </fieldset>
+          <fieldset id="step-1" class="step-content" hidden>
+            <legend>Обязательные ограничения</legend>
+            <p class="field-help">Сорт исключается из подбора, если предложение или условия не проходят эти проверки.</p>
+            <div class="fields">
+              <label>Класс предложения <select name="offerClass"><option value="C3-Y2">Контейнер 3 л · 2 года</option></select></label>
+              <label>Бюджет на растение, ₽ <input id="budget" name="budget" type="number" min="0" step="1" value="2000"></label>
+            </div>
+            <div class="check-list">
+              <label><input type="checkbox" name="available" checked> Только в наличии</label>
+              <label><input type="checkbox" name="checkWinter" checked> Учитывать минимальную зимнюю температуру</label>
+              <label><input type="checkbox" name="checkLight"> Требовать совместимость по освещённости</label>
+              <label><input type="checkbox" name="checkSoil"> Требовать совместимость по почве</label>
+            </div>
+          </fieldset>
+          <fieldset id="step-2" class="step-content" hidden>
+            <legend>Важность критериев</legend>
+            <div class="mode-options" aria-label="Режим подбора">
+              <label><input type="radio" name="mode" value="simple" checked> Простой</label>
+              <label><input type="radio" name="mode" value="advanced"> Расширенный</label>
+            </div>
+            <p id="mode-help" class="field-help">Веса берутся из опубликованного набора, стратегия v = 0,5.</p>
+            <div id="weighted-fields" hidden>
+              <div id="weight-grid" class="fields"></div>
+              <label class="range-label">Стратегия v <output id="strategy-value">0,5</output>
+                <input id="strategy" name="strategy" type="range" min="0" max="1" step="0.1" value="0.5">
+                <span>Худший критерий <span>Суммарная оценка</span></span>
+              </label>
+            </div>
+          </fieldset>
+          <div class="wizard-actions">
+            <button class="button button-outline" id="step-back" type="button" hidden>← Назад</button>
+            <button class="button button-forest" id="step-next" type="submit">Далее <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+        <aside class="panel wizard-summary">
+          <h2>Параметры подбора</h2>
+          <dl id="wizard-summary"></dl>
+          <p class="subtle-note">Цены, характеристики участка и экспертные оценки в примере вымышлены.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section data-screen="result" aria-labelledby="result-title" hidden>
+      <a class="back-link" href="#wizard">← Изменить параметры</a>
+      <div class="page-heading heading-actions">
+        <div><h1 id="result-title" tabindex="-1">Результат подбора</h1><p id="result-summary"></p></div>
+        <div class="header-actions">
+          <a class="button button-outline" href="#trace">Объяснение расчёта</a>
+          <a id="open-compare" class="button button-forest" href="#compare">Сравнить <span id="selected-count">(0)</span></a>
+        </div>
+      </div>
+      <p class="notice mock-notice" id="result-notice"></p>
+      <div id="result-rows" class="result-list"></div>
+      <div id="no-results" class="panel notice" hidden>
+        <h2>Нет подходящих предложений</h2>
+        <p>Проверьте обязательные ограничения. Причины исключений показаны ниже.</p>
+        <a href="#wizard" class="button button-outline">Изменить параметры</a>
+      </div>
+      <details class="panel exclusion-panel" id="result-exclusions">
+        <summary>Исключённые сорта <span id="excluded-count"></span></summary>
+        <ul id="exclusion-list"></ul>
+      </details>
+    </section>
+
+    <section data-screen="compare" aria-labelledby="compare-title" hidden>
+      <a class="back-link" href="#result">← Результаты</a>
+      <div class="page-heading"><h1 id="compare-title" tabindex="-1">Сравнение сортов</h1><p>Выберите до трёх сортов из одного расчёта.</p></div>
+      <div class="panel table-panel" id="comparison-content"></div>
+    </section>
+
+    <section data-screen="trace" aria-labelledby="trace-title" hidden>
+      <a class="back-link" href="#result">← Результаты</a>
+      <div class="page-heading heading-actions">
+        <div><h1 id="trace-title" tabindex="-1">Объяснение расчёта</h1><p>Веса критериев, матрица и правила выбора компромисса.</p></div>
+        <a href="#sensitivity" class="button button-outline">Анализ чувствительности →</a>
+      </div>
+      <div class="panel trace-overview" id="trace-checks"></div>
+      <div class="panel table-panel trace-panel">
+        <div class="section-title">
+          <h2>Матрица оценок</h2>
+          <label class="small-field">Критерий <select id="trace-criterion"></select></label>
+        </div>
+        <div id="trace-table"></div>
+      </div>
+    </section>
+
+    <section data-screen="sensitivity" aria-labelledby="sensitivity-title" hidden>
+      <a class="back-link" href="#trace">← Объяснение расчёта</a>
+      <div class="page-heading"><h1 id="sensitivity-title" tabindex="-1">Анализ чувствительности</h1><p>Прототип экрана этапа 8. Сценарии ниже показывают форму сравнения.</p></div>
+      <div class="panel table-panel">
+        <div class="chips sensitivity-tabs" aria-label="Тип сравнения">
+          <button type="button" class="chip" data-sensitivity="strategy" aria-pressed="true">Стратегия v</button>
+          <button type="button" class="chip" data-sensitivity="weights" aria-pressed="false">Веса критериев</button>
+        </div>
+        <div id="sensitivity-content"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-layout">
+      <div><strong>PlantSelect</strong><small>Кликабельный прототип · данные DEMO</small></div>
+      <nav aria-label="Рабочие разделы">
+        <a href="workspace.html#history">История</a>
+        <a href="workspace.html#expert">Эксперту</a>
+        <a href="workspace.html#admin">Администратору</a>
+      </nav>
+    </div>
+  </footer>
+
+  <dialog id="plant-dialog" aria-labelledby="plant-dialog-title">
+    <form method="dialog" class="dialog-close"><button type="submit" class="button button-outline" aria-label="Закрыть карточку">×</button></form>
+    <div class="dialog-content" id="plant-detail"></div>
+  </dialog>
+  <noscript><p class="shell notice">Для работы с кликабельным прототипом нужно включить JavaScript.</p></noscript>
+</body>
+</html>
