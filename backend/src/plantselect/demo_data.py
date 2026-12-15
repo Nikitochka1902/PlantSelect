@@ -20,7 +20,7 @@ from sqlalchemy.schema import CreateSchema
 
 from plantselect.bootstrap import Settings, compose
 from plantselect.infrastructure.database import users
-from plantselect.messaging import Command, Event
+from plantselect.messaging import Command
 from plantselect.modules.assessment.application import PublishSet, SubmitAssessment
 from plantselect.modules.assessment.schema import sets
 from plantselect.modules.catalog.application import UpdatePlant
@@ -30,6 +30,7 @@ from plantselect.modules.identity.domain import Role, User
 
 
 DEMO_SCHEMA = "plantselect_demo"
+SCHEMA_MARKER = "PlantSelect demo data"
 CATEGORY = "HYDRANGEA_PANICULATA"
 OFFER_CLASS = "C3-Y2"
 SOURCE = "DEMO · вымышленные условия питомника, версия 1"
@@ -83,6 +84,19 @@ def scoped_demo_url(database_url, schema=DEMO_SCHEMA):
     if url.drivername != "postgresql+psycopg":
         raise DemoDataError("Use a postgresql+psycopg URL")
     return url.update_query_dict({"options": f"-csearch_path={schema}"})
+
+
+def _create_or_verify_schema(connection, schema):
+    existing = connection.execute(text(
+        "SELECT pg_catalog.obj_description(oid, 'pg_namespace') "
+        "FROM pg_catalog.pg_namespace WHERE nspname = :schema"
+    ), {"schema": schema}).one_or_none()
+    if existing is None:
+        connection.execute(CreateSchema(schema))
+        # The schema name has already been validated by scoped_demo_url.
+        connection.execute(text(f"""COMMENT ON SCHEMA "{schema}" IS '{SCHEMA_MARKER}'"""))
+    elif existing[0] != SCHEMA_MARKER:
+        raise DemoDataError("The target schema already exists and was not created by the demo loader")
 
 
 def demo_request(set_id):
@@ -197,6 +211,7 @@ def _example(services, set_id):
             conditions=request["inline"], **request["overrides"], strategy=Decimal(request["v"]),
         )
     result, trace = calculate_snapshot(inputs)
+    sample_catalog = _example_catalog(inputs)
     return {
         "request": request,
         "outcome": result["outcome"],
@@ -205,6 +220,62 @@ def _example(services, set_id):
         "excluded": result["excluded"],
         "checks": trace["checks"],
         "weights": trace["weights"],
+        "trace": trace,
+        "catalog": sample_catalog,
+        "catalogStats": {
+            "cultivars": len(inputs["catalogEvidence"]),
+            "demoOffers": len(sample_catalog),
+            "eligible": len(result["ranking"]),
+            "excluded": len(result["excluded"]),
+        },
+        "sensitivity": {
+            "strategy": [_example_variant(inputs, v=v) for v in ("0", "0.5", "1")],
+            "priceWeight": [_example_variant(inputs, price_weight=term) for term in ("L", "H", "VH")],
+        },
+    }
+
+
+def _example_catalog(inputs):
+    by_cultivar = {plant["cultivar"]: plant for plant in inputs["catalogEvidence"]}
+    catalog = []
+    for sample in SAMPLES:
+        plant = by_cultivar.get(sample.cultivar)
+        if plant is None:
+            continue
+        offer = next((offer for offer in plant["offers"] if offer["sku"] == f"DEMO-{sample.sku_suffix}"), None)
+        if offer is None:
+            continue
+        traits = plant["characteristics"] or {}
+        catalog.append({
+            "id": plant["id"], "cultivar": sample.cultivar,
+            "label": plant["trade_name"] or plant["cultivar"], "price": offer["price"],
+            "available": offer["available"], "offerClass": offer["class_code"],
+            "containerL": offer["container_l"], "ageGroup": offer["age_group"],
+            "height": [traits.get("height_min"), traits.get("height_max")],
+            "width": [traits.get("width_min"), traits.get("width_max")],
+            "winter": [traits.get("winter_low"), traits.get("winter_high")],
+            "bloomDays": [traits.get("bloom_days_low"), traits.get("bloom_days_high")],
+        })
+    return catalog
+
+
+def _example_variant(inputs, *, v=None, price_weight=None):
+    variant = dict(inputs)
+    if v is not None:
+        variant["v"] = v
+    if price_weight is not None:
+        weight = inputs["scaleValues"]["weight"][price_weight]
+        variant["criteria"] = [
+            dict(criterion, weightTerm=price_weight, weight=weight) if criterion["code"] == "C1" else criterion
+            for criterion in inputs["criteria"]
+        ]
+    result, _ = calculate_snapshot(variant)
+    return {
+        "v": variant["v"], "c1Weight": price_weight or inputs["weightTerms"]["C1"],
+        "ranking": [
+            {key: row[key] for key in ("plantId", "plantLabel", "rankQ", "q")} for row in result["ranking"]
+        ],
+        "compromise": result["compromise"],
     }
 
 
@@ -216,7 +287,7 @@ def provision_demo(database_url, *, schema=DEMO_SCHEMA):
         # Keep the physical control connection open to serialize concurrent CLI invocations.
         with control.connect() as lock:
             lock.execute(text("SELECT pg_advisory_lock(hashtext(:name))"), {"name": f"plantselect:{schema}"})
-            lock.execute(CreateSchema(schema, if_not_exists=True))
+            _create_or_verify_schema(lock, schema)
             lock.commit()
             with scoped.connect() as connection:
                 if connection.scalar(text("SELECT current_schema()")) != schema:
