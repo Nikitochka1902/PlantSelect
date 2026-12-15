@@ -1,0 +1,92 @@
+# Предварительный REST API
+
+**Оглавление**
+
+- [Маршруты и ошибки](#маршруты-и-ошибки)
+- [Концептуальные примеры](#концептуальные-примеры)
+
+Базовый путь `/api/v1`. JSON использует camelCase, идентификаторы UUID, даты ISO 8601 UTC, десятичные значения с требуемой точностью передаются строками. Списки имеют items и nextCursor. Параметры limit (1–100) и cursor необязательны. Изменения используют expectedVersion. Аутентификация — серверная сессия через cookie HttpOnly, Secure, SameSite=Lax и защита CSRF для изменений. Гостевой токен подбора выдаётся в ответе и предъявляется заголовком X-Recommendation-Token.
+
+## Маршруты и ошибки
+
+Ошибки оформляются как application/problem+json с status, code, detail, fieldErrors и traceId. Общие ошибки 401 для отсутствующей сессии, 403 для недостаточной роли, 404 для чужого объекта или отсутствующей записи, 409 для конфликта версии и ключа идемпотентности, 422 для ошибок полей и несовместимых параметров, 429 для ограничения частоты.
+
+| Метод и путь | Доступ | Вход | Успех и специальные ошибки |
+|---|---|---|---|
+| POST /auth/register | Все | email, password | 201 UserPublic, 409, 422 |
+| POST /auth/login | Все | email, password | 200 UserPublic и cookie, 401, 429 |
+| POST /auth/logout | Вошедший | CSRF | 204 |
+| GET /users/me | Вошедший | — | 200 UserPublic |
+| GET /users | Админ | status, role, cursor | 200 список UserPublic |
+| PATCH /users/{id}/roles | Админ | roles, expectedVersion | 200 UserPublic, 404/409/422 |
+| GET /plants | Все | categoryId, available, cursor | 200 список PlantCard, 422 |
+| GET /plants/{id} | Все | id | 200 PlantDetail, 404 |
+| POST /plants | Админ | species, cultivar, categoryId | 201 PlantDetail, 409/422 |
+| PATCH /plants/{id} | Админ | status, characteristics, offers, expectedVersion | 200 PlantDetail, 404/409/422 |
+| GET, POST /categories | Все для GET, админ для POST | GET cursor, POST code/name | 200 список Category или 201 Category, 409/422 |
+| PATCH /categories/{id} | Админ | name, active, expectedVersion | 200 Category, 404/409/422 |
+| GET, POST /criteria/sets | Все для GET, админ для POST | GET categoryId, POST categoryId/items/weightScaleId/panelId | 200 опубликованные версии, 201 CriterionSet, 409/422 |
+| GET, POST /linguistic-scales | Все для GET, админ для POST | GET purpose, POST code/purpose/terms | 200 опубликованные ScaleVersion, 201 ScaleVersion, 409/422 |
+| GET /expert-assessments | Эксперт или админ | plantId, criterionId, cursor | 200 свои ревизии для эксперта, все для админа |
+| GET /expert-assessments/coverage | Эксперт или админ | setId, cursor | 200 сводка заполненности по сортам и критериям |
+| POST /expert-assessments | Эксперт | plantId, criterionVersionId, scaleVersionId, term, source, comment | 201 AssessmentRevision, 409/422 |
+| PATCH /expert-assessments/{id} | Эксперт-автор | term, source, comment, expectedVersion | 200 AssessmentRevision, 404/409/422 |
+| GET, POST /garden-profiles | Покупатель | GET cursor, POST name/conditions | 200 список или 201 GardenProfile, 422 |
+| GET, PATCH, DELETE /garden-profiles/{id} | Владелец | PATCH поля и expectedVersion, DELETE If-Match | 200 GardenProfile или 204 архив, 404/409/422 |
+| GET, POST /preference-profiles | Покупатель | GET gardenId, POST gardenId/setId/settings/weights | 200 список или 201 PreferenceProfile, 404/422 |
+| PATCH /preference-profiles/{id} | Владелец | settings, weights, expectedVersion | 200 PreferenceProfile, 404/409/422 |
+| POST /recommendations | Все | mode, setId, offerClass, gardenId или inline, preferenceId или overrides, v? | 201 Recommendation, включая EMPTY, 404/409/422 |
+| GET /recommendations | Покупатель, админ | cursor, outcome | 200 своя история, админ видит служебную статистику |
+| GET /recommendations/{id} | Владелец или токен | id | 200 Recommendation, 404 |
+| GET /recommendations/{id}/trace | Владелец или токен | id | 200 Trace, 404 |
+| POST /recommendations/{id}/sensitivity | Владелец или токен | scenarios с v и/или weights, максимум 50 | 200 сравнение, 404/422 |
+| POST /recommendations/{id}/rerun | Владелец | source SNAPSHOT или LIVE | 201 Recommendation, 404/409/422 |
+| GET, POST /plants/transfer | Админ | GET format, POST JSON с records либо CSV и dryRun | 200 экспорт или отчёт импорта, 409/422 |
+
+UserPublic содержит id/email/roles/version, PlantCard — id/species/cultivar/categoryId, PlantDetail дополняет их characteristics/offers/images/version. Category и ScaleVersion содержат ID, код, версию или признак активности и версионируемое содержимое. PreferenceProfile и GardenProfile добавляют id/version к данным запроса. Для импорта сначала валидируется весь пакет и показываются ошибки по строкам, применение идёт командами по агрегатам с итогом по каждой записи. Маршрут transfer объявляется перед маршрутом по id.
+
+## Концептуальные примеры
+
+ID в примерах сокращены для читаемости. Профиль участка, POST /garden-profiles:
+
+```json
+{"name":"Северный сад","conditions":{"regionCode":"RU-SPE","winterMin":"-26","lightCode":"PARTIAL_SHADE","soilCode":"LOAM","ph":"5.6","moistureCode":"NORMAL","area":"12","widthLimit":"2"}}
+```
+
+Пресет, POST /preference-profiles:
+
+```json
+{"gardenId":"garden-1","setId":"set-v1","name":"Вдоль дорожки","settings":{"offerClass":"C3-Y2","maxBudget":"3000.00","requireAvailable":true,"desiredWidth":["0.8","1.5"]},"weights":{"C1":"H","C3":"VH","C5":"M","C10":"H"}}
+```
+
+Ответ каталога, GET /plants:
+
+```json
+{"items":[{"id":"plant-1","species":"Hydrangea paniculata","cultivar":"Limelight","categoryId":"category-1"}],"nextCursor":null}
+```
+
+Оценка, POST /expert-assessments:
+
+```json
+{"plantId":"plant-1","criterionVersionId":"c3-v1","scaleVersionId":"rating-v1","term":"G","source":"Наблюдения в питомнике, сезон 2025","comment":"Сохраняет выразительную форму куста к концу сезона."}
+```
+
+Запуск, POST /recommendations:
+
+```json
+{"mode":"ADVANCED","setId":"set-v1","offerClass":"C3-Y2","gardenId":"garden-1","preferenceId":"preset-1","v":"0.65"}
+```
+
+Результат GET /recommendations/{id}, синтетический фрагмент:
+
+```json
+{"id":"run-1","outcome":"RANKED","ranking":[{"plantId":"plant-1","rankQ":1,"rankS":1,"rankR":1,"s":"0.120","r":"0.120","q":"0"}],"compromise":["plant-1"],"excluded":[],"traceAvailable":true}
+```
+
+Трасса GET /recommendations/{id}/trace, синтетический фрагмент:
+
+```json
+{"engineVersion":"1","v":"0.65","weights":{"C3":"0.85"},"matrix":[{"plantId":"plant-1","criterion":"C3","aggregated":["0.7","0.8","0.8","0.9"],"crisp":"0.8","loss":"0"}],"extrema":{"C3":{"best":"0.8","worst":"0.5"}},"checks":{"acceptableAdvantage":true,"acceptableStability":true,"dq":"0.5"}}
+```
+
+Трасса возвращает также версии конфигурации, три рейтинга, исключённые варианты, флаги неполноты и разброса. Публичный DTO обезличивает экспертов. Sensitivity сравнивает вычисления на одном снимке, возвращает для каждого сценария S/R/Q, позиции и множество компромисса. Изменение состава альтернатив возможно отдельным исследовательским сценарием с новым валидированным снимком. Веса, не указанные в overrides, наследуются из пресета или конфигурации.
