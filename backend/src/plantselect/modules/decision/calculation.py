@@ -11,7 +11,7 @@ from plantselect.modules.catalog.domain import CatalogError, Conflict, RecordNot
 from plantselect.modules.decision.compatibility import (
     hard_constraints, interval, light_level, normal_keys, present, size_level, soil_levels, worst_level,
 )
-from plantselect.modules.decision.lifecycle import SnapshotUnavailable
+from plantselect.modules.decision.lifecycle import InvalidSensitivityScenario, SnapshotUnavailable
 
 
 RULES_VERSION = 1
@@ -287,8 +287,7 @@ def build_calculation_input(
     })
 
 
-def calculate_snapshot(calculation_input):
-    """Run Fuzzy VIKOR from a materialized input without reading or mutating storage."""
+def _evaluate(calculation_input):
     if calculation_input["engineVersion"] != ENGINE_VERSION:
         raise SnapshotUnavailable("The snapshot was created with an unsupported Fuzzy VIKOR engine version")
     raw_criteria = calculation_input["criteria"]
@@ -324,10 +323,16 @@ def calculate_snapshot(calculation_input):
         "compromise": list(calculation.compromise), "excluded": calculation_input["excluded"],
         "traceAvailable": True,
     }
+    return result, calculation, raw_by_id
+
+
+def calculate_snapshot(calculation_input):
+    """Run Fuzzy VIKOR from a materialized input without reading or mutating storage."""
+    result, calculation, raw_by_id = _evaluate(calculation_input)
     matrix = []
     for alternative in calculation.alternatives:
         diagnostics = raw_by_id[alternative.id]["diagnostics"]
-        for index, criterion in enumerate(criteria):
+        for index, criterion in enumerate(calculation.criteria):
             cell = {
                 "plantId": alternative.id, "criterion": criterion.id,
                 "aggregated": _trapezoid(alternative.fuzzy_ratings[index]),
@@ -337,10 +342,11 @@ def calculate_snapshot(calculation_input):
                 cell["diagnostics"] = diagnostics[criterion.id]
             matrix.append(cell)
     trace = _portable({
-        **metadata, "engineVersion": ENGINE_VERSION, "rulesVersion": calculation_input["rulesVersion"],
+        **{key: result[key] for key in ("mode", "setId", "provenance")},
+        "engineVersion": ENGINE_VERSION, "rulesVersion": calculation_input["rulesVersion"],
         "config": calculation_input["config"], "v": calculation.v,
         "weights": {row.id: row.weight for row in calculation.criteria},
-        "criteria": raw_criteria, "disabledCriteria": calculation_input["disabledCriteria"],
+        "criteria": calculation_input["criteria"], "disabledCriteria": calculation_input["disabledCriteria"],
         "matrix": matrix, "offerClass": calculation_input["offerClass"],
         "extrema": {row.id: {"best": row.best, "worst": row.worst} for row in calculation.criteria},
         "checks": {"acceptableAdvantage": calculation.acceptable_advantage,
@@ -350,3 +356,33 @@ def calculate_snapshot(calculation_input):
         "warnings": list(calculation.warnings), "excluded": result["excluded"],
     })
     return result, trace
+
+
+def calculate_sensitivity(calculation_input, *, v, weights):
+    """Reweight existing columns while preserving the original alternatives and ratings."""
+    criteria = calculation_input["criteria"]
+    terms = calculation_input["scaleValues"]["weight"]
+    if inactive := weights.keys() - {row["code"] for row in criteria}:
+        code = min(inactive)
+        raise InvalidSensitivityScenario(f"weights.{code}", "INACTIVE_CRITERION", f"{code} is not active in the snapshot")
+    for code, term in weights.items():
+        if term != 0 and term not in terms:
+            raise InvalidSensitivityScenario(f"weights.{code}", "UNKNOWN_WEIGHT_TERM", f"Unknown weight term for {code}")
+
+    variant_criteria = []
+    for row in criteria:
+        if row["code"] not in weights:
+            variant_criteria.append(row)
+            continue
+        term = weights[row["code"]]
+        weight = ("0", "0", "0", "0") if term == 0 else terms[term]
+        variant_criteria.append(dict(row, weightTerm=term, weight=weight))
+    if not any(Decimal(value) for row in variant_criteria for value in row["weight"]):
+        raise InvalidSensitivityScenario("weights", "ALL_ZERO_WEIGHTS", "At least one weight must be positive")
+
+    strategy = calculation_input["v"] if v is None else v
+    result, _, _ = _evaluate(dict(calculation_input, v=strategy, criteria=variant_criteria))
+    return {
+        "v": str(strategy), "weights": {row["code"]: row["weightTerm"] for row in variant_criteria},
+        "ranking": result["ranking"], "compromise": result["compromise"],
+    }

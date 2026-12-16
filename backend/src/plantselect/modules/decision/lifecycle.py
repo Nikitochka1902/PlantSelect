@@ -39,6 +39,17 @@ class InvalidRecommendation(DecisionError):
     code = "INVALID_RECOMMENDATION"
 
 
+class SensitivityRequiresRanking(InvalidRecommendation):
+    code = "SENSITIVITY_REQUIRES_RANKING"
+
+
+class InvalidSensitivityScenario(Exception):
+    def __init__(self, field: str, code: str, detail: str):
+        super().__init__(detail)
+        self.field = field
+        self.code = code
+
+
 class SnapshotUnavailable(DecisionError):
     status = 409
     code = "SNAPSHOT_UNAVAILABLE"

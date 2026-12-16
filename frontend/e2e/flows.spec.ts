@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type Response } from '@playwright/test';
+import type { Recommendation, Trace } from '../src/selectionData';
 
 const noOriginLabel = /\bDEMO\b/i;
 const gardenName = 'Мой сад для подбора';
@@ -42,12 +43,7 @@ async function wizard(page: Page, budget: string, savedGarden?: string) {
 async function runRecommendation(page: Page) {
   const response = await submit(page, '/recommendations', 'POST', () =>
     page.getByRole('button', { name: 'Подобрать сорта' }).click());
-  const result = await response.json() as {
-    id: string;
-    outcome: string;
-    ranking: { plantLabel: string }[];
-    excluded: { reasons: { code: string }[] }[];
-  };
+  const result = await response.json() as Recommendation;
   await expect(page).toHaveURL(new RegExp(`#result/${result.id}$`));
   await expect(page.getByRole('heading', { name: 'Результат подбора' })).toBeVisible();
   return { response, result };
@@ -185,4 +181,121 @@ test('T-E03 · эксперт выставляет оценку и сохран�
   const coverage = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Big Ben', exact: true }) });
   await expect(coverage.getByRole('cell', { name: '1 из 2', exact: true })).toBeVisible();
   await noVisibleOriginLabel(page);
+});
+
+type ScenarioRanking = Pick<Recommendation, 'ranking' | 'compromise'>;
+type Scenario = (ScenarioRanking & { index: number; v: string }) | { index: number; error: { code: string } };
+
+test('T-E04 · сравнение весов и v сохраняет исходный расчёт', async ({ page }) => {
+  await wizard(page, '2000');
+  const { result } = await runRecommendation(page);
+  expect(result.outcome).toBe('RANKED');
+  const endpoint = `/recommendations/${result.id}`;
+
+  const openTrace = () => submit(page, endpoint + '/trace', 'GET', () =>
+    page.getByRole('link', { name: 'Объяснение расчёта' }).click());
+  const originalTrace = await (await openTrace()).json() as Trace;
+  expect(originalTrace.snapshotHash).toBeTruthy();
+  await expect(page.getByRole('heading', { name: 'Объяснение расчёта' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Матрица расчёта' })).toBeVisible();
+  const metric = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
+  const leadingPlant = result.ranking[0];
+  const rating = originalTrace.matrix.find((cell) => cell.criterion === 'C1' && cell.plantId === leadingPlant.plantId);
+  if (!rating) throw new Error('Expected price rating for the leading cultivar');
+
+  const matrix = page.getByRole('region', { name: 'Матрица расчёта' })
+    .filter({ has: page.getByRole('combobox', { name: 'Сорт', exact: true }) });
+  await matrix.getByRole('combobox', { name: 'Сорт', exact: true }).selectOption(leadingPlant.plantId);
+  await matrix.getByRole('combobox', { name: 'Критерий', exact: true }).selectOption('C1');
+  await expect(matrix.getByRole('row')).toHaveCount(2);
+  await expect(matrix.getByRole('rowheader')).toHaveText(leadingPlant.plantLabel);
+  const cells = matrix.getByRole('row').last().getByRole('cell');
+  await expect(cells.nth(1)).toContainText(metric.format(Number(originalTrace.weights.C1)));
+  await expect(cells.nth(3)).toHaveText(metric.format(Number(rating.crisp)));
+  await expect(cells.nth(5)).toHaveText(metric.format(Number(rating.loss)));
+  for (const [heading, passed] of [
+    ['C1 · Достаточное преимущество', originalTrace.checks.acceptableAdvantage],
+    ['C2 · Устойчивость', originalTrace.checks.acceptableStability],
+  ] as const) {
+    const check = page.getByRole('heading', { name: heading }).locator('..');
+    await expect(check.getByText(passed ? 'Выполнено' : 'Не выполнено', { exact: true })).toBeVisible();
+  }
+
+  const scenarioForm = (number: number) => page.getByRole('group', { name: `Сценарий ${number}`, exact: true });
+  for (const [index, v] of ['0', '0.5', '1'].entries()) {
+    await expect(scenarioForm(index + 1).getByLabel('Стратегия v', { exact: true })).toHaveValue(v);
+  }
+  const addScenario = page.getByRole('button', { name: 'Добавить сценарий' });
+  await addScenario.click();
+  const priceOnly = scenarioForm(4);
+  const price = priceOnly.getByRole('combobox', { name: 'Стоимость растения', exact: true });
+  for (const weight of await priceOnly.getByRole('combobox').all()) await weight.selectOption('0');
+  await price.selectOption('VH');
+
+  await addScenario.click();
+  const zeroWeights = scenarioForm(5);
+  for (const weight of await zeroWeights.getByRole('combobox').all()) await weight.selectOption('0');
+  await addScenario.click();
+  const invalidStrategy = scenarioForm(6);
+  await invalidStrategy.getByLabel('Стратегия v', { exact: true }).fill('2');
+
+  const response = await submit(page, endpoint + '/sensitivity', 'POST', () =>
+    page.getByRole('button', { name: 'Сравнить сценарии' }).click());
+  const analysis = await response.json() as { id: string; snapshotHash: string; scenarios: Scenario[] };
+  expect(analysis.id).toBe(result.id);
+  expect(analysis.snapshotHash).toBe(originalTrace.snapshotHash);
+  expect(analysis.scenarios.map((scenario) => scenario.index)).toEqual([0, 1, 2, 3, 4, 5]);
+  const successful = analysis.scenarios.filter((scenario) => 'ranking' in scenario);
+  expect(successful).toHaveLength(4);
+  expect(successful.map((scenario) => Number(scenario.v))).toEqual([0, 0.5, 1, 0.5]);
+  expect(successful[1].ranking).toEqual(result.ranking);
+  expect(successful[1].compromise).toEqual(result.compromise);
+  const order = (scenario: ScenarioRanking) => scenario.ranking.map(({ plantId }) => plantId);
+  expect(order(successful[0])).not.toEqual(order(successful[2]));
+  expect(order(successful[3])).not.toEqual(order(result));
+  expect(successful[3].ranking[0].plantLabel).toBe('Bobo');
+  await expect(zeroWeights.getByRole('alert')).toBeVisible();
+  await expect(invalidStrategy.getByRole('alert')).toBeVisible();
+
+  const comparison = page.getByRole('table', { name: 'Сравнение сценариев' });
+  const chart = page.getByRole('img', { name: 'Изменение мест' });
+  await expect(chart).toBeVisible();
+  const displayed = [
+    { key: 'baseline', label: 'Исходный', ...result },
+    ...successful.map((scenario) => ({
+      key: String(scenario.index + 1), label: `Сценарий ${scenario.index + 1}`, ...scenario,
+    })),
+  ];
+  const originalRanks = new Map(result.ranking.map((plant) => [plant.plantId, plant.rankQ]));
+  for (const { key, label, ranking, compromise } of displayed) {
+    for (const plant of ranking) {
+      const row = comparison.getByRole('row')
+        .filter({ has: page.getByRole('cell', { name: new RegExp(`^${label}`) }) })
+        .filter({ has: page.getByRole('rowheader', { name: plant.plantLabel, exact: true }) });
+      const values = row.locator('th, td');
+      await expect(values.nth(2)).toHaveText(String(plant.rankQ));
+      const gain = (originalRanks.get(plant.plantId) ?? plant.rankQ) - plant.rankQ;
+      const delta = key === 'baseline' ? '—' : gain > 0 ? `↑ ${gain}` : gain < 0 ? `↓ ${-gain}` : '0';
+      await expect(values.nth(3)).toHaveText(delta);
+      const metrics = [plant.s, plant.r, plant.q].map((value) => metric.format(Number(value)));
+      for (const [index, value] of metrics.entries()) await expect(values.nth(index + 4)).toHaveText(value);
+      await expect(values.nth(7)).toHaveText(compromise.includes(plant.plantId) ? 'Да' : 'Нет');
+
+      const point = chart.locator(`[data-plant-id="${plant.plantId}"][data-scenario-id="${key}"]`);
+      await expect(point).toHaveAttribute('data-rank', String(plant.rankQ));
+      const expectedWidth = 100 * (ranking.length + 1 - plant.rankQ) / ranking.length;
+      const barWidth = await point.locator('[style*="width"]').evaluate((bar) => Number.parseFloat((bar as HTMLElement).style.width));
+      expect(barWidth).toBeCloseTo(expectedWidth, 3);
+    }
+  }
+  await expect(comparison.getByRole('cell', { name: /^Сценарий [56]\b/ })).toHaveCount(0);
+  await expect(chart.locator('[data-scenario-id="5"], [data-scenario-id="6"]')).toHaveCount(0);
+  await noVisibleOriginLabel(page);
+
+  const [reopened] = await Promise.all([
+    page.waitForResponse((response) => requestTo(response, endpoint, 'GET')),
+    page.goto(`/#result/${result.id}`),
+  ]);
+  expect(await reopened.json()).toEqual(result);
+  expect(await (await openTrace()).json()).toEqual(originalTrace);
 });

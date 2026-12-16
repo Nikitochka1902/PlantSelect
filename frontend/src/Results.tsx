@@ -13,6 +13,15 @@ const reasons: Record<string, string> = {
   HEIGHT_LIMIT: "Превышена высота", WIDTH_LIMIT: "Превышена ширина", AREA_LIMIT: "Недостаточно места",
 };
 
+export function ExcludedPlants({items}: {items: Recommendation["excluded"]}) {
+  if (!items.length) return null;
+  return <details className="panel result-exclusions">
+    <summary>Исключённые сорта ({items.length})</summary>
+    <ul>{items.map((item) => <li key={item.plantId}><strong>{item.plantLabel}</strong> · {item.reasons.map((reason) =>
+      (reasons[reason.code] ?? "Условия не подтверждены") + (reason.criterion ? " (" + reason.criterion + ")" : "")).join(", ")}</li>)}</ul>
+  </details>;
+}
+
 function initialSelection(id: string) {
   try {
     const value = JSON.parse(sessionStorage.getItem("plantselect:compare:" + id) ?? "[]");
@@ -53,7 +62,10 @@ export function Results({resultId, compare}: {resultId: string; compare?: boolea
         <h1>{compare ? "Сравнение сортов" : "Результат подбора"}</h1>
         {result && <p>{result.outcome === "EMPTY" ? "Проверьте обязательные ограничения." : `Подходящих сортов — ${result.ranking.length}`}</p>}
       </div>
-      {!compare && selected.length >= 2 && <a className="button button-forest" href={"#compare/" + resultId}>Сравнить ({selected.length})</a>}
+      {!compare && result && <div className="result-actions">
+        {result.traceAvailable && <a className="button button-outline" href={"#analysis/" + resultId}>Объяснение расчёта</a>}
+        {selected.length >= 2 && <a className="button button-forest" href={"#compare/" + resultId}>Сравнить ({selected.length})</a>}
+      </div>}
     </div>
     {!result && !error && <p role="status">Загружаем результат…</p>}
     {error && <div className="notice" role="alert">{error} <a href="#wizard">Начать новый подбор</a></div>}
@@ -69,11 +81,7 @@ export function Results({resultId, compare}: {resultId: string; compare?: boolea
         <label><input type="checkbox" aria-label={"Сравнить " + item.plantLabel} checked={selected.includes(item.plantId)}
           disabled={selected.length >= 3 && !selected.includes(item.plantId)} onChange={() => toggle(item.plantId)} /> Сравнить</label>
       </article>)}</div>
-      {!!result.excluded.length && <details className="panel result-exclusions">
-        <summary>Исключённые сорта ({result.excluded.length})</summary>
-        <ul>{result.excluded.map((item) => <li key={item.plantId}><strong>{item.plantLabel}</strong> · {item.reasons.map((reason) =>
-          (reasons[reason.code] ?? "Условия не подтверждены") + (reason.criterion ? " (" + reason.criterion + ")" : "")).join(", ")}</li>)}</ul>
-      </details>}
+      <ExcludedPlants items={result.excluded} />
     </>}
     {result && compare && (() => {
       const shown = result.ranking.filter((item) => selected.includes(item.plantId));

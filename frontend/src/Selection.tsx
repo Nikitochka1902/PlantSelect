@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
 import {
-  allPages, errorMessage, numberText, priceFormat, type Category, type Conditions,
+  allPages, errorMessage, numberText, priceFormat, weightTermNames, type Category, type Conditions,
   type CriterionSet, type Garden, type OfferClass, type Preset, type Recommendation, type Scale,
 } from "./selectionData";
 import "./catalog-selection.css";
@@ -15,11 +15,6 @@ const emptyConditions: Conditions = {
 const lightOptions = [["SUN", "Солнце"], ["PARTIAL_SHADE", "Полутень"], ["SHADE", "Тень"]];
 const soilOptions = [["LOAM", "Суглинок"], ["CLAY", "Глина"], ["SAND", "Песок"], ["PEAT", "Торфяная"]];
 const moistureOptions = [["NORMAL", "Умеренная"], ["WET", "Влажная"], ["DRY", "Сухая"]];
-const termNames: Record<string, string> = {
-  VL: "Очень низкая", L: "Низкая", ML: "Ниже средней", M: "Средняя",
-  MH: "Выше средней", H: "Высокая", VH: "Очень высокая",
-};
-
 interface Draft {
   step: number;
   categoryId: string;
@@ -370,7 +365,7 @@ export function Wizard({buyer}: {buyer: boolean}) {
                   <select value={draft.weights[criterion.code] ?? (available ? criterion.defaultTermCode : "0")}
                     onChange={(event) => update({weights: {...draft.weights, [criterion.code]: event.target.value}})}>
                     <option value="0">Не учитывать</option>
-                    {weightTerms?.map((term) => <option key={term.code} value={term.code}>{termNames[term.code] ?? term.code}</option>)}
+                    {weightTerms?.map((term) => <option key={term.code} value={term.code}>{weightTermNames[term.code] ?? term.code}</option>)}
                   </select>
                   {!available && <small>Нужны дополнительные условия</small>}
                 </label>;

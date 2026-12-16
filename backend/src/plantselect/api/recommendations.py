@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
-from pydantic import Field, model_validator
+from pydantic import Field, SkipValidation, ValidationError, model_validator
 
 from plantselect.api.catalog import Name, Schema, require_role
 from plantselect.api.garden import GardenConditions, PreferenceOverrides, WeightTerms, read_buyer, write_buyer
@@ -22,6 +22,7 @@ GuestToken = Annotated[str | None, Header(alias=TOKEN_HEADER, min_length=1, max_
 RequestKey = Annotated[
     str | None, Header(alias="Idempotency-Key", max_length=128, pattern=r"^[!-~]{1,128}$"),
 ]
+Strategy = Annotated[Decimal, Field(ge=0, le=1, max_digits=16)]
 
 
 class DecisionOverrides(Schema):
@@ -37,7 +38,7 @@ class RecommendationRequest(Schema):
     inline: GardenConditions | None = None
     preference_id: UUID | None = None
     overrides: DecisionOverrides | None = None
-    v: Annotated[Decimal, Field(ge=0, le=1, max_digits=16)] | None = None
+    v: Strategy | None = None
 
     @model_validator(mode="after")
     def validate_profile_source(self):
@@ -113,6 +114,7 @@ class TraceRead(Schema):
     v: str
     offer_class: str
     weights: dict[str, str]
+    weight_terms: list[str]
     criteria: list[dict]
     disabled_criteria: list[dict]
     matrix: list[TraceCell]
@@ -121,6 +123,47 @@ class TraceRead(Schema):
     rankings: dict
     warnings: list[str]
     excluded: list[dict]
+
+
+class SensitivityScenario(Schema):
+    v: Strategy | None = None
+    weights: WeightTerms = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def require_changes(self):
+        if self.v is None and not self.weights:
+            raise ValueError("A scenario must supply v or weights")
+        return self
+
+
+class SensitivityBody(Schema):
+    # Validate scenarios individually so one bad edit does not hide the rest of the comparison.
+    scenarios: Annotated[list[SkipValidation[SensitivityScenario]], Field(min_length=1, max_length=50)]
+
+
+class SensitivityResult(Schema):
+    index: int
+    v: str
+    weights: dict[str, str | int]
+    ranking: list[RankedPlant]
+    compromise: list[UUID]
+
+
+class SensitivityErrorDetail(Schema):
+    code: str
+    detail: str
+    field_errors: list[dict[str, str]]
+
+
+class SensitivityError(Schema):
+    index: int
+    error: SensitivityErrorDetail
+
+
+class SensitivityRead(Schema):
+    id: UUID
+    snapshot_hash: str
+    scenarios: list[SensitivityResult | SensitivityError]
 
 
 class RerunBody(Schema):
@@ -195,6 +238,36 @@ def trace(recommendation_id: UUID, request: Request, response: Response, token: 
     user = _optional_user(request)
     response.headers["Cache-Control"] = "no-store"
     return request.app.state.recommendations.trace(recommendation_id, owner_id=user.id if user else None, token=token)
+
+
+@router.post("/recommendations/{recommendation_id}/sensitivity", response_model=SensitivityRead)
+def sensitivity(
+    recommendation_id: UUID, body: SensitivityBody, request: Request, response: Response, token: GuestToken = None,
+) -> dict:
+    user = _optional_user(request)
+    parsed, errors = {}, {}
+    for index, raw in enumerate(body.scenarios):
+        try:
+            scenario = SensitivityScenario.model_validate(raw)
+        except ValidationError as error:
+            fields = [
+                {"field": ".".join(map(str, issue["loc"])) or "scenario", "code": issue["type"]}
+                for issue in error.errors()
+            ]
+            errors[index] = {"error": {
+                "code": "INVALID_SCENARIO", "detail": "Invalid sensitivity scenario", "fieldErrors": fields,
+            }}
+        else:
+            parsed[index] = (scenario.v, scenario.weights)
+    snapshot_hash, results = request.app.state.recommendations.sensitivity(
+        recommendation_id, owner_id=user.id if user else None, token=token, scenarios=parsed,
+    )
+    results.update(errors)
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "id": recommendation_id, "snapshotHash": snapshot_hash,
+        "scenarios": [dict(results[index], index=index) for index in range(len(body.scenarios))],
+    }
 
 
 @router.post(

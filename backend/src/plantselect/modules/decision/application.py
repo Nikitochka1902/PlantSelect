@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from hashlib import sha256
 from hmac import compare_digest
 import json
@@ -8,10 +9,10 @@ from uuid import UUID, uuid4
 
 from plantselect.decision_engine.fuzzy_vikor import ENGINE_VERSION
 from plantselect.messaging import Command, Event
-from plantselect.modules.decision.calculation import build_calculation_input, calculate_snapshot
+from plantselect.modules.decision.calculation import build_calculation_input, calculate_sensitivity, calculate_snapshot
 from plantselect.modules.decision.lifecycle import (
-    DecisionOutput, GUEST_TTL, IdempotencyConflict, InvalidRecommendation, Outcome,
-    RecommendationNotFound, RerunSource, SNAPSHOT_VERSION, SnapshotUnavailable,
+    DecisionOutput, GUEST_TTL, IdempotencyConflict, InvalidRecommendation, InvalidSensitivityScenario, Outcome,
+    RecommendationNotFound, RerunSource, SNAPSHOT_VERSION, SensitivityRequiresRanking, SnapshotUnavailable,
 )
 from plantselect.modules.identity.application import token_hash
 
@@ -68,11 +69,7 @@ class RecommendationService:
             return existing
         with self.unit_of_work() as lookup:
             previous = self._require(lookup.recommendations.get(cmd.recommendation_id, owner_id=cmd.owner_id))
-        snapshot = previous["snapshot"]
-        if not compare_digest(canonical_hash(snapshot), previous["snapshot_hash"]):
-            raise SnapshotUnavailable("Saved calculation input failed its integrity check")
-        if previous["snapshot_version"] != SNAPSHOT_VERSION:
-            raise SnapshotUnavailable("Saved calculation format is unavailable")
+        snapshot = self._verified_snapshot(previous)
         if cmd.source == RerunSource.SNAPSHOT:
             if previous["engine_version"] != ENGINE_VERSION:
                 raise SnapshotUnavailable("Saved engine version is unavailable")
@@ -88,10 +85,31 @@ class RecommendationService:
     def trace(self, recommendation_id, *, owner_id, token):
         with self.unit_of_work() as uow:
             row = self._find(uow, recommendation_id, owner_id, token)
-            return dict(
-                row["result"]["trace"], id=row["id"], snapshotHash=row["snapshot_hash"],
-                snapshotVersion=row["snapshot_version"],
-            )
+        terms = row["snapshot"].get("input", {}).get("scaleValues", {}).get("weight", {})
+        return dict(
+            row["result"]["trace"], id=row["id"], snapshotHash=row["snapshot_hash"],
+            snapshotVersion=row["snapshot_version"],
+            weightTerms=sorted(terms, key=lambda code: (tuple(map(Decimal, terms[code])), code)),
+        )
+
+    def sensitivity(self, recommendation_id, *, owner_id, token, scenarios):
+        with self.unit_of_work() as uow:
+            row = self._find(uow, recommendation_id, owner_id, token)
+        if row["outcome"] != Outcome.RANKED:
+            raise SensitivityRequiresRanking("Sensitivity analysis requires at least two ranked alternatives")
+        snapshot = self._verified_snapshot(row)
+        if row["engine_version"] != ENGINE_VERSION:
+            raise SnapshotUnavailable("Saved engine version is unavailable")
+        results = {}
+        for index, (v, weights) in scenarios.items():
+            try:
+                results[index] = calculate_sensitivity(snapshot["input"], v=v, weights=weights)
+            except InvalidSensitivityScenario as error:
+                results[index] = {"error": {
+                    "code": error.code, "detail": str(error),
+                    "fieldErrors": [{"field": error.field, "code": error.code}],
+                }}
+        return row["snapshot_hash"], results
 
     def history(self, owner_id, cursor, outcome, limit):
         with self.unit_of_work() as uow:
@@ -204,6 +222,15 @@ class RecommendationService:
     @staticmethod
     def _request_hash(key, request):
         return canonical_hash(request) if key is not None else None
+
+    @staticmethod
+    def _verified_snapshot(row):
+        snapshot = row["snapshot"]
+        if not compare_digest(canonical_hash(snapshot), row["snapshot_hash"]):
+            raise SnapshotUnavailable("Saved calculation input failed its integrity check")
+        if row["snapshot_version"] != SNAPSHOT_VERSION:
+            raise SnapshotUnavailable("Saved calculation format is unavailable")
+        return snapshot
 
     def _existing(self, uow, owner_id, key, request_hash):
         if key is None:

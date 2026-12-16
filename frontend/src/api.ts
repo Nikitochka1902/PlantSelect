@@ -54,10 +54,10 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   headers.set("Accept", "application/json");
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (!["GET", "HEAD"].includes(method.toUpperCase()) && csrfToken) headers.set("X-CSRF-Token", csrfToken);
-  const readId = method === "GET"
+  const recommendationId = method === "GET"
     ? /^\/recommendations\/([0-9a-f-]{36})(?:\/trace)?(?:\?|$)/i.exec(path)?.[1]
-    : undefined;
-  const token = readId ? guestToken(readId) : null;
+    : method === "POST" ? /^\/recommendations\/([0-9a-f-]{36})\/sensitivity$/i.exec(path)?.[1] : undefined;
+  const token = recommendationId ? guestToken(recommendationId) : null;
   if (token) headers.set(GUEST_HEADER, token);
   let response: Response;
   try {

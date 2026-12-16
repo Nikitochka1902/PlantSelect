@@ -145,9 +145,21 @@ export interface Recommendation {
 }
 
 export interface Trace {
-  criteria: {code: string; name: string; unit: string | null}[];
-  matrix: {plantId: string; criterion: string; crisp: string}[];
+  v: string;
+  weights: Record<string, string>;
+  weightTerms?: string[];
+  snapshotHash: string;
+  criteria: {code: string; name: string; unit: string | null; direction: Criterion["direction"]; weightTerm: string}[];
+  matrix: {plantId: string; criterion: string; aggregated: [string, string, string, string]; crisp: string; loss: string}[];
+  checks: {acceptableAdvantage: boolean | null; acceptableStability: boolean | null; dq: string | null};
+  extrema: Record<string, {best: string | null; worst: string | null}>;
+  disabledCriteria: {code: string; reason: string}[];
 }
+
+export const weightTermNames: Record<string, string> = {
+  VL: "Очень низкая", L: "Низкая", ML: "Ниже средней", M: "Средняя",
+  MH: "Выше средней", H: "Высокая", VH: "Очень высокая",
+};
 
 export async function allPages<T>(path: string, signal?: AbortSignal): Promise<T[]> {
   const items: T[] = [];
@@ -169,6 +181,10 @@ export const metricFormat = new Intl.NumberFormat("ru-RU", {maximumFractionDigit
 
 export function numberText(value: string | number | null | undefined) {
   return value == null ? "—" : metricFormat.format(Number(value));
+}
+
+export function strategyText(value: string) {
+  return value.replace(".", ",");
 }
 
 export function plantLabel(plant: Plant) {

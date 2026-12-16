@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, errorText } from "./api";
 import type { User } from "./api";
 import { Auth } from "./Auth";
+import { Analysis } from "./Analysis";
 import { Catalog } from "./Catalog";
 import { Results, Wizard } from "./Selection";
 import Workspace from "./Workspace";
@@ -89,7 +90,7 @@ function App() {
   const section = route.page;
   const buyer = Boolean(user?.roles.includes("BUYER"));
   const catalogActive = section === "catalog" || section === "plant";
-  const wizardActive = ["wizard", "result", "compare"].includes(section);
+  const wizardActive = ["wizard", "result", "compare", "analysis"].includes(section);
   const workspaceActive = workspacePages.has(section);
 
   function content() {
@@ -100,6 +101,7 @@ function App() {
     if ((section === "result" || section === "compare") && route.id) {
       return <Results key={route.id} resultId={route.id} compare={section === "compare"} buyer={buyer} />;
     }
+    if (section === "analysis" && route.id) return <Analysis key={route.id} resultId={route.id} />;
     if (section === "login" || section === "register") {
       return <Auth key={section} page={section} initialEmail={registeredEmail} onLogin={onLogin}
         onRegistered={(email) => { setRegisteredEmail(email); location.hash = "login"; }} />;

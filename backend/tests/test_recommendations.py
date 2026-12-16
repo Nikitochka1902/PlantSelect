@@ -203,6 +203,7 @@ def test_guest_token_ranking_privacy_and_expiry(database, demo_catalog):
             ), {"id": result["id"]})
         assert guest.get(url, headers=headers).status_code == 404
         assert guest.get(f"{url}/trace", headers=headers).status_code == 404
+        assert guest.post(f"{url}/sensitivity", json={"scenarios": [{"v": 0}]}, headers=headers).status_code == 404
         assert guest.get(RUNS).status_code == 401
         guest.app.state.recommendations.purge_expired()
         with engine.connect() as connection:
@@ -216,6 +217,48 @@ def test_guest_token_ranking_privacy_and_expiry(database, demo_catalog):
         assert value(demo_catalog.admin_client.get(stats), 200)["outcomes"] == {
             "EMPTY": 0, "SINGLE": 0, "RANKED": 1,
         }
+
+
+def test_sensitivity_guest_batch_is_frozen_and_validates_each_scenario(database, demo_catalog):
+    settings, engine, _ = database
+    with client_for(settings) as guest:
+        response = guest.post(RUNS, json=guest_input(demo_catalog))
+        original = value(response, 201)
+        url = f"{RUNS}/{original['id']}"
+        headers = {"X-Recommendation-Token": response.headers["X-Recommendation-Token"]}
+        trace = value(guest.get(f"{url}/trace", headers=headers), 200)
+        assert {"L", "M", "H"} <= set(trace["weightTerms"])
+
+        payload = {"scenarios": [
+            {"v": trace["v"]}, {"v": 0}, {"v": 1, "weights": {"C1": "0"}},
+            {"v": "1.1"}, {"weights": {"C1": 0, "C3": 0}},
+            {"weights": {"C2": "L"}}, {"weights": {"C1": "UNKNOWN"}},
+        ]}
+        assert guest.post(f"{url}/sensitivity", json=payload).status_code == 404
+        for scenarios in ([], [{"v": 1}] * 51):
+            assert guest.post(f"{url}/sensitivity", json={"scenarios": scenarios}, headers=headers).status_code == 422
+        response = guest.post(f"{url}/sensitivity", json=payload, headers=headers)
+        batch = value(response, 200)
+        assert response.headers["Cache-Control"] == "no-store"
+        assert batch["id"] == original["id"] and batch["snapshotHash"] == trace["snapshotHash"]
+        scenarios = batch["scenarios"]
+        assert [row["index"] for row in scenarios] == list(range(len(payload["scenarios"])))
+        baseline, start, modified = scenarios[:3]
+        assert baseline["ranking"] == original["ranking"]
+        assert baseline["compromise"] == original["compromise"]
+        assert baseline["weights"] == {"C1": "H", "C3": "M"}
+        assert start["v"] == "0" and modified["v"] == "1"
+        assert modified["weights"] == {"C1": 0, "C3": "M"}
+        assert all(Decimal(row["s"]) == Decimal(row["q"]) == 0 for row in modified["ranking"])
+        assert {row["plantId"] for row in modified["ranking"]} == {row["plantId"] for row in original["ranking"]}
+        assert [row["error"]["code"] for row in scenarios[3:]] == [
+            "INVALID_SCENARIO", "ALL_ZERO_WEIGHTS", "INACTIVE_CRITERION", "UNKNOWN_WEIGHT_TERM",
+        ]
+        assert scenarios[3]["error"]["fieldErrors"] == [{"field": "v", "code": "less_than_equal"}]
+        assert value(guest.get(url, headers=headers), 200) == original
+        assert value(guest.get(f"{url}/trace", headers=headers), 200) == trace
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT count(*) FROM decision_sessions")) == 1
 
 
 def test_owner_profile_idempotency_history_and_frozen_replay(database, demo_catalog):
@@ -258,8 +301,10 @@ def test_owner_profile_idempotency_history_and_frozen_replay(database, demo_cata
         assert conflict.headers["content-type"].startswith("application/problem+json")
 
         url = f"{RUNS}/{original['id']}"
+        sensitivity_body = {"scenarios": [{"v": "0.5"}]}
         assert outsider.get(url).status_code == 404
         assert outsider.get(f"{url}/trace").status_code == 404
+        assert outsider.post(f"{url}/sensitivity", json=sensitivity_body).status_code == 404
         assert outsider.post(f"{url}/rerun", json={"source": "SNAPSHOT"}, headers=outsider_headers).status_code == 404
         assert value(outsider.get(RUNS), 200)["items"] == []
         outsider_run = value(outsider.post(
@@ -289,6 +334,9 @@ def test_owner_profile_idempotency_history_and_frozen_replay(database, demo_cata
         assert frozen_trace["snapshotHash"] == original_trace["snapshotHash"]
         assert frozen_trace["matrix"] == original_trace["matrix"]
         assert value(owner.get(f"{url}/trace"), 200) == original_trace
+        sensitivity = value(owner.post(f"{url}/sensitivity", json=sensitivity_body), 200)
+        assert sensitivity["snapshotHash"] == original_trace["snapshotHash"]
+        assert sensitivity["scenarios"][0]["ranking"] == original["ranking"]
 
         live = value(owner.post(f"{url}/rerun", json={"source": "LIVE"}, headers=owner_headers), 201)
         assert live["id"] not in {original["id"], frozen["id"]}
@@ -320,15 +368,21 @@ def test_owner_profile_idempotency_history_and_frozen_replay(database, demo_cata
             ), {"id": original["id"]})
         corrupt = owner.post(f"{url}/rerun", json={"source": "SNAPSHOT"}, headers=owner_headers)
         assert value(corrupt, 409)["code"] == "SNAPSHOT_UNAVAILABLE"
+        invalid_sensitivity = owner.post(f"{url}/sensitivity", json=sensitivity_body)
+        assert value(invalid_sensitivity, 409)["code"] == "SNAPSHOT_UNAVAILABLE"
 
 
 def test_empty_selection_and_invalid_setup(demo_catalog):
     data = guest_input(demo_catalog)
     data["overrides"]["settings"]["maxBudget"] = "0"
     with client_for(demo_catalog.settings) as guest:
-        result = value(guest.post(RUNS, json=data), 201)
+        response = guest.post(RUNS, json=data)
+        result = value(response, 201)
         assert result["outcome"] == "EMPTY"
         assert not result["ranking"] and not result["compromise"] and result["excluded"]
+        headers = {"X-Recommendation-Token": response.headers["X-Recommendation-Token"]}
+        sensitivity = guest.post(f"{RUNS}/{result['id']}/sensitivity", json={"scenarios": [{"v": 1}]}, headers=headers)
+        assert value(sensitivity, 422)["code"] == "SENSITIVITY_REQUIRES_RANKING"
         bad_weights = {criterion: 0 for criterion in run_weights()}
         invalid = guest.post(RUNS, json=dict(data, overrides={"weights": bad_weights}))
         assert invalid.status_code == 422
