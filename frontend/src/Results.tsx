@@ -7,18 +7,29 @@ import type { Recommendation, Trace } from "./selectionData";
 const reasons: Record<string, string> = {
   ABOVE_BUDGET: "Выше бюджета", OFFER_CLASS_UNAVAILABLE: "Нет предложения выбранного класса",
   OUT_OF_STOCK: "Нет в наличии", WINTER_LIMIT: "Недостаточная зимостойкость",
-  WINTER_UNKNOWN: "Зимостойкость не подтверждена", CRITERION_VALUE_UNKNOWN: "Нет значения критерия",
+  WINTER_UNKNOWN: "Нет данных о зимостойкости", CRITERION_VALUE_UNKNOWN: "Нет значения критерия",
   EXPERT_PANEL_INCOMPLETE: "Экспертная панель заполнена частично",
   LIGHT_INCOMPATIBLE: "Освещённость не подходит", SOIL_INCOMPATIBLE: "Почва не подходит",
   HEIGHT_LIMIT: "Превышена высота", WIDTH_LIMIT: "Превышена ширина", AREA_LIMIT: "Недостаточно места",
+  HEIGHT_UNKNOWN: "Нет данных о высоте взрослого куста",
+  WIDTH_UNKNOWN: "Нет данных о ширине взрослого куста",
+  AREA_UNKNOWN: "Нет данных о ширине взрослого куста",
+  LIGHT_UNKNOWN: "Нет данных о подходящем освещении",
+  SOIL_UNKNOWN: "Нет данных о подходящей почве и влажности",
+  PURPOSE_UNKNOWN: "Нет данных о применении в посадках",
+  PURPOSE_INCOMPATIBLE: "Сорт не подходит для выбранного типа посадки",
 };
 
 export function ExcludedPlants({items}: {items: Recommendation["excluded"]}) {
   if (!items.length) return null;
   return <details className="panel result-exclusions">
     <summary>Исключённые сорта ({items.length})</summary>
-    <ul>{items.map((item) => <li key={item.plantId}><strong>{item.plantLabel}</strong> · {item.reasons.map((reason) =>
-      (reasons[reason.code] ?? "Условия не подтверждены") + (reason.criterion ? " (" + reason.criterion + ")" : "")).join(", ")}</li>)}</ul>
+    <p>Если для обязательной проверки не хватает сведений о сорте, он исключается из подбора. Для расчёта площади нужна ширина взрослого куста.</p>
+    <ul>{items.map((item) => {
+      const labels = new Set(item.reasons.map(({code, criterion}) =>
+        (reasons[code] ?? "Причина не указана") + (criterion ? ` (${criterion})` : "")));
+      return <li key={item.plantId}><strong>{item.plantLabel}</strong> · {[...labels].join(", ")}</li>;
+    })}</ul>
   </details>;
 }
 

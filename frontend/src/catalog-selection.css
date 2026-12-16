@@ -72,6 +72,7 @@ thead { background:var(--tint); }
 .result-compromise { color:var(--forest); background:var(--tint); padding:3px 8px; border-radius:99px; font-size:12px; }
 .result-position { color:var(--muted); text-align:center; }
 .result-exclusions,.comparison-panel { margin-top:14px; padding:16px; }
+.result-exclusions p { margin-top:8px; }
 summary { cursor:pointer; }
 @media(max-width:1060px) { .catalog-grid {grid-template-columns:repeat(3,minmax(0,1fr));} .catalog-hero {padding:40px;} }
 @media(max-width:640px) { .result-heading {align-items:start; flex-direction:column;} }

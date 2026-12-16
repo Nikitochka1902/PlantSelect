@@ -352,5 +352,10 @@ test('Учебные примеры заполняют условия участ
   expect(request.overrides.weights).toEqual(wideExample.weights);
   expect(result.ranking).toHaveLength(20);
   expect(new Set(result.ranking.map((plant) => plant.plantId)).size).toBe(20);
+  await page.getByText(/^Исключённые сорта \(/).click();
+  const whiteCaps = page.getByRole('listitem').filter({ hasText: 'White Caps' });
+  await expect(whiteCaps).toHaveText('White Caps · Нет предложения выбранного класса, Нет данных о зимостойкости, ' +
+    'Нет данных о высоте взрослого куста, Нет данных о ширине взрослого куста, ' +
+    'Нет данных о подходящем освещении, Нет данных о подходящей почве и влажности');
   await noVisibleOriginLabel(page);
 });
