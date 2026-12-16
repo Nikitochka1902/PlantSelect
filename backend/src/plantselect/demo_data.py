@@ -19,10 +19,11 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema
 
 from plantselect.bootstrap import Settings, compose
+from plantselect.demo_examples import CATEGORY, EXPERT_EMAILS, OFFER_CLASS
 from plantselect.infrastructure.database import users
 from plantselect.messaging import Command
 from plantselect.modules.assessment.application import PublishSet, SubmitAssessment
-from plantselect.modules.assessment.schema import sets
+from plantselect.modules.assessment.schema import assessments, sets
 from plantselect.modules.catalog.application import UpdatePlant
 from plantselect.modules.catalog.schema import categories, offers, plants
 from plantselect.modules.decision.calculation import build_calculation_input, calculate_snapshot
@@ -31,11 +32,8 @@ from plantselect.modules.identity.domain import Role, User
 
 DEMO_SCHEMA = "plantselect_demo"
 SCHEMA_MARKER = "PlantSelect demo data"
-CATEGORY = "HYDRANGEA_PANICULATA"
-OFFER_CLASS = "C3-Y2"
 SOURCE = "Учебный набор PlantSelect, версия 1"
 OBSERVED_AT = datetime(2026, 12, 15, tzinfo=timezone.utc)
-EXPERT_EMAILS = ("demo-agronomist@example.org", "demo-designer@example.org")
 CRITERIA = ("C3", "C5", "C6")
 
 
@@ -53,7 +51,7 @@ class SamplePlant:
     shade_preferred: bool = True
 
 
-SAMPLES = (
+BASE_SAMPLES = (
     SamplePlant("Limelight", "LIME", 1490, ("1.5", "2.5"), ("1.5", "2.5"), (-32, -26),
                 (70, 90), ("2", "3"), (("VG", "MG", "G"), ("VG", "F", "G"))),
     SamplePlant("Polar Bear", "POLAR", 1690, ("1.4", "1.9"), ("1.3", "1.8"), (-34, -28),
@@ -71,6 +69,34 @@ SAMPLES = (
     SamplePlant("Frenne", "SKYFALL", 2190, ("1.0", "1.4"), ("1.0", "1.4"), (-29, -23),
                 (64, 85), ("1", "2"), (("VG", "MG", "G"), ("G", "F", "MG"))),
 )
+
+ADDITIONAL_SAMPLES = (
+    SamplePlant("Silver Dollar", "SILVER", 2090, ("1.2", "1.8"), ("1.1", "1.7"), (-32, -26),
+                (67, 87), ("2", "3"), (("G", "F", "G"), ("G", "MG", "VG"))),
+    SamplePlant("White Lady", "WHITE-LADY", 2290, ("1.5", "2.2"), ("1.4", "2.1"), (-31, -25),
+                (62, 82), ("2", "3"), (("VG", "MG", "G"), ("G", "F", "MG")), False),
+    SamplePlant("Wim's Red", "WIMS-RED", 2490, ("1.4", "2.0"), ("1.3", "1.9"), (-30, -24),
+                (72, 94), ("2", "3"), (("VG", "MG", "G"), ("VG", "G", "MG")), False),
+    SamplePlant("Bulk", "EARLY-SENSATION", 2390, ("1.2", "1.8"), ("1.1", "1.7"), (-33, -27),
+                (74, 98), ("1", "2"), (("G", "F", "VG"), ("VG", "MG", "G"))),
+    SamplePlant("Piihpi", "BABY-LACE", 2190, ("0.7", "1.1"), ("0.7", "1.1"), (-30, -24),
+                (60, 82), ("1", "2"), (("G", "MP", "MG"), ("MG", "MP", "G"))),
+    SamplePlant("Hpopr013", "CANDLELIGHT", 2690, ("0.9", "1.5"), ("0.9", "1.5"), (-31, -25),
+                (68, 91), ("1", "2"), (("VG", "F", "G"), ("G", "MG", "G")), False),
+    SamplePlant("Vlasveld 02", "CONFETTI", 2590, ("0.8", "1.3"), ("0.8", "1.3"), (-29, -23),
+                (60, 81), ("1", "2"), (("G", "F", "MG"), ("VG", "MP", "G"))),
+    SamplePlant("Rendia", "DIAMANT-ROUGE", 2890, ("1.2", "1.7"), ("1.1", "1.6"), (-31, -25),
+                (72, 95), ("1", "2"), (("VG", "MG", "G"), ("VG", "F", "MG")), False),
+    SamplePlant("Smhpfl", "FIRE-LIGHT", 3190, ("1.6", "2.4"), ("1.5", "2.3"), (-34, -28),
+                (75, 100), ("2", "3"), (("VG", "G", "VG"), ("G", "MG", "G")), False),
+    SamplePlant("Renxolor", "PASTELGREEN", 2990, ("0.8", "1.3"), ("0.8", "1.3"), (-30, -24),
+                (64, 86), ("1", "2"), (("VG", "F", "G"), ("VG", "MG", "MG"))),
+    SamplePlant("Rensun", "SUNDAE-FRAISE", 2790, ("0.9", "1.4"), ("0.8", "1.4"), (-30, -24),
+                (67, 88), ("1", "2"), (("G", "MP", "MG"), ("VG", "F", "G"))),
+    SamplePlant("Rou201406", "GRAFFITI", 3090, ("0.9", "1.4"), ("0.8", "1.3"), (-31, -25),
+                (70, 92), ("1", "2"), (("VG", "F", "G"), ("G", "F", "VG"))),
+)
+SAMPLES = BASE_SAMPLES + ADDITIONAL_SAMPLES
 
 
 class DemoDataError(RuntimeError):
@@ -143,6 +169,43 @@ def _plant_details(sample):
     }
 
 
+def _untouched_sample_plants(uow, category, samples):
+    selected = dict(uow.session.execute(
+        select(plants.c.cultivar, plants.c.id).where(
+            plants.c.category_id == category,
+            plants.c.status == "ACTIVE",
+            plants.c.version == 1,
+            plants.c.cultivar.in_([sample.cultivar for sample in samples]),
+        )
+    ).all())
+    return [(sample, selected[sample.cultivar]) for sample in samples if sample.cultivar in selected]
+
+
+def _add_sample_details(services, uow, setup, set_id, experts, selected):
+    criteria = {row["code"]: row for row in uow.assessments.set_criteria(set_id)}
+    existing_assessments = set(uow.session.execute(select(
+        assessments.c.plant_id, assessments.c.expert_id, assessments.c.criterion_id,
+    ).where(
+        assessments.c.set_id == set_id,
+        assessments.c.plant_id.in_([plant_id for _, plant_id in selected]),
+    )).all())
+    for sample, plant_id in selected:
+        services.catalog.update_plant(UpdatePlant(
+            plant_id, 1, _plant_details(sample), correlation_id=setup.correlation_id,
+        ), uow)
+        for expert, review in zip(experts, sample.reviews, strict=True):
+            for code, term in zip(CRITERIA, review, strict=True):
+                criterion = criteria[code]
+                if (plant_id, expert.id, criterion["id"]) in existing_assessments:
+                    continue
+                services.assessments.submit(SubmitAssessment(
+                    expert.id, set_id, plant_id, criterion["id"],
+                    criterion["assessment_scale_id"], term, SOURCE,
+                    "Вымышленная экспертная оценка для демонстрации.",
+                    correlation_id=setup.correlation_id,
+                ), uow)
+
+
 def _seed(services):
     with services.bus.unit_of_work() as uow:
         category = uow.session.scalar(select(categories.c.id).where(categories.c.code == CATEGORY))
@@ -150,57 +213,40 @@ def _seed(services):
             raise DemoDataError("The catalogue migration has not created the hydrangea category")
         current = uow.assessments.sets(category, "DEMO", None, 1)
         experts = [uow.identity.by_email(email) for email in EXPERT_EMAILS]
-        if current and all(experts):
-            member_ids = uow.assessments.active_experts(panel_id=current[0]["panel_id"])
-            if member_ids == {expert.id for expert in experts}:
-                return current[0]["id"], False
-        for table in (users, offers, sets):
-            if uow.session.scalar(select(table.c.id).limit(1)) is not None:
-                raise DemoDataError("Use an empty dedicated demo schema for initial seeding")
-        selected = {
-            cultivar: (plant_id, version)
-            for cultivar, plant_id, version in uow.session.execute(
-                select(plants.c.cultivar, plants.c.id, plants.c.version).where(
-                    plants.c.category_id == category,
-                    plants.c.status == "ACTIVE",
-                    plants.c.cultivar.in_([sample.cultivar for sample in SAMPLES]),
-                )
-            )
-        }
-        if len(selected) != len(SAMPLES) or any(version != 1 for _, version in selected.values()):
-            raise DemoDataError("The demo requires the original seeded cultivars")
-
         setup = Command()
-        experts = []
-        for email in EXPERT_EMAILS:
-            expert = User(
-                uuid4(), email, services.identity.passwords.hash(token_urlsafe(32)),
-                frozenset({Role.EXPERT}), True, 1,
-            )
-            uow.identity.add(expert)
-            services.identity._emit(uow, setup, "UserRegistered", expert)
-            experts.append(expert)
-        published = services.assessments.publish_set(PublishSet(
-            category, "DEMO", frozenset(expert.id for expert in experts), correlation_id=setup.correlation_id,
-        ), uow)
-        criteria = {row["code"]: row for row in published["criteria"]}
-        for sample in SAMPLES:
-            plant_id, version = selected[sample.cultivar]
-            services.catalog.update_plant(UpdatePlant(
-                plant_id, version, _plant_details(sample), correlation_id=setup.correlation_id,
+        existing = current and all(experts) and (
+            uow.assessments.active_experts(panel_id=current[0]["panel_id"]) == {expert.id for expert in experts}
+        )
+        if existing:
+            set_id = current[0]["id"]
+            selected = _untouched_sample_plants(uow, category, ADDITIONAL_SAMPLES)
+            if not selected:
+                return set_id, False
+        else:
+            for table in (users, offers, sets):
+                if uow.session.scalar(select(table.c.id).limit(1)) is not None:
+                    raise DemoDataError("Use an empty dedicated demo schema for initial seeding")
+            selected = _untouched_sample_plants(uow, category, SAMPLES)
+            if len(selected) != len(SAMPLES):
+                raise DemoDataError("The demo requires the original seeded cultivars")
+            experts = []
+            for email in EXPERT_EMAILS:
+                expert = User(
+                    uuid4(), email, services.identity.passwords.hash(token_urlsafe(32)),
+                    frozenset({Role.EXPERT}), True, 1,
+                )
+                uow.identity.add(expert)
+                services.identity._emit(uow, setup, "UserRegistered", expert)
+                experts.append(expert)
+            published = services.assessments.publish_set(PublishSet(
+                category, "DEMO", frozenset(expert.id for expert in experts), correlation_id=setup.correlation_id,
             ), uow)
-            for expert, review in zip(experts, sample.reviews, strict=True):
-                for code, term in zip(CRITERIA, review, strict=True):
-                    criterion = criteria[code]
-                    services.assessments.submit(SubmitAssessment(
-                        expert.id, published["id"], plant_id, criterion["id"],
-                        criterion["assessment_scale_id"], term, SOURCE,
-                        "Вымышленная экспертная оценка для демонстрации.",
-                        correlation_id=setup.correlation_id,
-                    ), uow)
+            set_id = published["id"]
+
+        _add_sample_details(services, uow, setup, set_id, experts, selected)
         event_ids = uow.commit()
     services.dispatcher.deliver_after_commit(event_ids)
-    return published["id"], True
+    return set_id, not existing
 
 
 def _example(services, set_id):

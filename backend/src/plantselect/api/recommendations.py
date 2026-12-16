@@ -30,6 +30,22 @@ class DecisionOverrides(Schema):
     weights: WeightTerms = Field(default_factory=dict)
 
 
+class ExampleRead(Schema):
+    id: str
+    title: str
+    description: str
+    set_id: UUID
+    offer_class: Name
+    conditions: GardenConditions
+    settings: PreferenceOverrides
+    weights: WeightTerms
+    v: Strategy
+
+
+class ExampleList(Schema):
+    items: list[ExampleRead]
+
+
 class RecommendationRequest(Schema):
     mode: Mode
     set_id: UUID
@@ -186,6 +202,11 @@ def _created(response: Response, decision: DecisionOutput) -> dict:
         response.headers[TOKEN_HEADER] = decision.guest_token
     response.headers["Cache-Control"] = "no-store"
     return decision.recommendation
+
+
+@router.get("/criteria/examples", response_model_exclude_unset=True)
+def examples(request: Request) -> ExampleList:
+    return ExampleList.model_validate({"items": request.app.state.recommendations.examples()})
 
 
 @router.post(

@@ -3,6 +3,7 @@ import { api, ApiError } from "./api";
 import {
   allPages, errorMessage, numberText, priceFormat, weightTermNames, type Category, type Conditions,
   type CriterionSet, type Garden, type OfferClass, type Preset, type Recommendation, type Scale,
+  type SelectionExample, type Settings,
 } from "./selectionData";
 import "./catalog-selection.css";
 
@@ -19,6 +20,7 @@ interface Draft {
   step: number;
   categoryId: string;
   setId: string;
+  exampleId: string;
   gardenId: string;
   presetId: string;
   offerClass: string;
@@ -37,12 +39,48 @@ interface Draft {
   weights: Record<string, string>;
 }
 
+const emptyPreferences = {
+  presetId: "", weights: {}, budget: "", available: true, checkWinter: false, checkLight: false,
+  checkSoil: false, widthFrom: "", widthTo: "", heightFrom: "", heightTo: "",
+};
+
 function emptyDraft(): Draft {
   return {
-    step: 0, categoryId: "", setId: "", gardenId: "", presetId: "", offerClass: "",
-    conditions: {...emptyConditions}, budget: "", available: true, checkWinter: false, checkLight: false, checkSoil: false,
-    widthFrom: "", widthTo: "", heightFrom: "", heightTo: "", mode: "SIMPLE", v: "0.5", weights: {},
+    ...emptyPreferences, step: 0, categoryId: "", setId: "", exampleId: "", gardenId: "", offerClass: "",
+    conditions: {...emptyConditions}, mode: "SIMPLE", v: "0.5",
   };
+}
+
+function preferenceFields(settings: Settings, weights: Preset["weights"]) {
+  return {
+    budget: settings.maxBudget ?? "", available: settings.requireAvailable,
+    checkWinter: settings.requireWinter, checkLight: settings.requireLight, checkSoil: settings.requireSoil,
+    widthFrom: settings.desiredWidth?.[0] ?? "", widthTo: settings.desiredWidth?.[1] ?? "",
+    heightFrom: settings.desiredHeight?.[0] ?? "", heightTo: settings.desiredHeight?.[1] ?? "",
+    weights: Object.fromEntries(Object.entries(weights).map(([code, value]) => [code, String(value)])),
+  };
+}
+
+function exampleFields(example: SelectionExample): Partial<Draft> {
+  return {
+    ...preferenceFields(example.settings, example.weights),
+    exampleId: example.id, setId: example.setId, gardenId: "", presetId: "",
+    conditions: {...example.conditions}, offerClass: example.offerClass, mode: "ADVANCED", v: example.v,
+  };
+}
+
+function forCategory(categoryId: string, {sets, examples}: Setup) {
+  const categorySets = sets.filter((item) => item.categoryId === categoryId);
+  const realSet = categorySets.find((item) => item.provenance === "REAL");
+  const example = realSet ? undefined : examples.find((item) => categorySets.some((set) => set.id === item.setId));
+  return {
+    categoryId, setId: (realSet ?? categorySets[0])?.id ?? "", exampleId: "", offerClass: "", presetId: "", weights: {},
+    ...(example && exampleFields(example)),
+  };
+}
+
+function setLabel(set: CriterionSet) {
+  return set.provenance === "REAL" ? `Основной набор · версия ${set.version}` : "Учебный набор · вручную";
 }
 
 let previousDraft: {buyer: boolean; draft: Draft} | null = null;
@@ -50,6 +88,7 @@ let previousDraft: {buyer: boolean; draft: Draft} | null = null;
 interface Setup {
   categories: Category[];
   sets: CriterionSet[];
+  examples: SelectionExample[];
   scales: Scale[];
   gardens: Garden[];
   presets: Preset[];
@@ -83,22 +122,25 @@ export function Wizard({buyer}: {buyer: boolean}) {
       allPages<Category>("/categories", signal),
       allPages<CriterionSet>("/criteria/sets?provenance=REAL", signal),
       allPages<CriterionSet>("/criteria/sets?provenance=DEMO", signal),
+      api<{items: SelectionExample[]}>("/criteria/examples", {signal}),
       allPages<Scale>("/linguistic-scales?purpose=WEIGHT", signal),
       buyer ? allPages<Garden>("/garden-profiles", signal) : Promise.resolve([]),
       buyer ? allPages<Preset>("/preference-profiles", signal) : Promise.resolve([]),
-    ]).then(([categories, real, practice, scales, gardens, presets]) => {
+    ]).then(([categories, real, practice, {items: examples}, scales, gardens, presets]) => {
       if (signal.aborted) return;
       const sets = [...real, ...practice];
-      setSetup({categories, sets, scales, gardens, presets});
+      const loaded = {categories, sets, examples, scales, gardens, presets};
+      setSetup(loaded);
       setDraft((current) => {
         const categoryId = categories.some((category) => category.id === current.categoryId)
           ? current.categoryId : sets[0]?.categoryId ?? categories[0]?.id ?? "";
-        const setId = sets.some((set) => set.id === current.setId && set.categoryId === categoryId)
-          ? current.setId : sets.find((set) => set.categoryId === categoryId)?.id ?? "";
+        const validSet = sets.some((set) => set.id === current.setId && set.categoryId === categoryId);
+        const validExample = !current.exampleId || examples.some((item) => item.id === current.exampleId && item.setId === current.setId);
+        if (!validSet || !validExample) return {...current, ...forCategory(categoryId, loaded), step: 0};
         const gardenId = gardens.some((garden) => garden.id === current.gardenId) ? current.gardenId : "";
         const presetId = presets.some((preset) => preset.id === current.presetId
-          && preset.gardenId === gardenId && preset.setId === setId) ? current.presetId : "";
-        return {...current, categoryId, setId, gardenId, presetId};
+          && preset.gardenId === gardenId && preset.setId === current.setId) ? current.presetId : "";
+        return {...current, categoryId, gardenId, presetId};
       });
     }, (error: unknown) => {
       if (!signal.aborted) setInitialError(errorMessage(error, "Подбор сейчас недоступен. Попробуйте ещё раз."));
@@ -108,15 +150,16 @@ export function Wizard({buyer}: {buyer: boolean}) {
 
   useEffect(() => {
     if (!draft.categoryId) return;
+    const categoryId = draft.categoryId;
     const controller = new AbortController();
     setClassError(false);
     setOfferClasses([]);
-    api<{items: OfferClass[]}>(`/plants/offer-classes?categoryId=${encodeURIComponent(draft.categoryId)}`, {
+    api<{items: OfferClass[]}>(`/plants/offer-classes?categoryId=${encodeURIComponent(categoryId)}`, {
       signal: controller.signal,
     }).then(({items}) => {
       if (controller.signal.aborted) return;
       setOfferClasses(items);
-      setDraft((current) => ({
+      setDraft((current) => current.categoryId !== categoryId ? current : ({
         ...current,
         offerClass: items.some((item) => item.code === current.offerClass) || current.presetId
           ? current.offerClass : items[0]?.code ?? "",
@@ -132,6 +175,9 @@ export function Wizard({buyer}: {buyer: boolean}) {
   }, [buyer, draft]);
 
   const set = setup?.sets.find((item) => item.id === draft.setId);
+  const example = setup?.examples.find((item) => item.id === draft.exampleId && item.setId === draft.setId);
+  const categorySets = setup?.sets.filter((item) => item.categoryId === draft.categoryId) ?? [];
+  const categoryExamples = setup?.examples.filter((item) => categorySets.some((config) => config.id === item.setId)) ?? [];
   const garden = setup?.gardens.find((item) => item.id === draft.gardenId);
   const preset = setup?.presets.find((item) => item.id === draft.presetId);
   const conditions = garden?.conditions ?? draft.conditions;
@@ -154,30 +200,26 @@ export function Wizard({buyer}: {buyer: boolean}) {
   }
 
   function changeCategory(categoryId: string) {
-    update({
-      categoryId, setId: setup?.sets.find((item) => item.categoryId === categoryId)?.id ?? "",
-      offerClass: "", presetId: "", weights: {},
-    });
+    if (setup) update({...leaveExample(), ...forCategory(categoryId, setup)});
+  }
+
+  function leaveExample(): Partial<Draft> {
+    return example ? {...emptyPreferences, conditions: {...emptyConditions}, mode: "SIMPLE", v: "0.5"} : {};
+  }
+
+  function changeSet(value: string) {
+    const selected = setup?.examples.find((item) => item.id === value);
+    update(selected ? exampleFields(selected) : {...emptyPreferences, ...leaveExample(), exampleId: "", setId: value});
+    setSubmitError("");
   }
 
   function changePreset(id: string) {
     const item = setup?.presets.find((item) => item.id === id);
     if (!item) {
-      update({
-        presetId: "", weights: {}, budget: "", available: true, checkWinter: false, checkLight: false,
-        checkSoil: false, widthFrom: "", widthTo: "", heightFrom: "", heightTo: "",
-      });
+      update(emptyPreferences);
       return;
     }
-    const settings = item.settings;
-    update({
-      presetId: item.id, offerClass: settings.offerClass, budget: settings.maxBudget ?? "",
-      available: settings.requireAvailable, checkWinter: settings.requireWinter, checkLight: settings.requireLight,
-      checkSoil: settings.requireSoil, widthFrom: settings.desiredWidth?.[0] ?? "",
-      widthTo: settings.desiredWidth?.[1] ?? "", heightFrom: settings.desiredHeight?.[0] ?? "",
-      heightTo: settings.desiredHeight?.[1] ?? "",
-      weights: Object.fromEntries(Object.entries(item.weights).map(([code, value]) => [code, String(value)])),
-    });
+    update({...preferenceFields(item.settings, item.weights), presetId: item.id, offerClass: item.settings.offerClass});
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -289,20 +331,21 @@ export function Wizard({buyer}: {buyer: boolean}) {
               {!setup.categories.length && <option value="">Нет опубликованных категорий</option>}
               {setup.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
             </select></label>
-            <label>Набор критериев <select value={draft.setId} onChange={(event) => {
-              changePreset("");
-              update({setId: event.target.value});
-            }} required>
+            <label>Набор критериев <select value={draft.exampleId || draft.setId}
+              onChange={(event) => changeSet(event.target.value)} aria-describedby={example ? "selection-example-description" : undefined} required>
               {!set && <option value="">Нет опубликованного набора</option>}
-              {setup.sets.filter((item) => item.categoryId === draft.categoryId).map((item) =>
-                <option key={item.id} value={item.id}>{item.provenance === "REAL" ? "Основной набор" : "Учебный пример"} · версия {item.version}</option>
+              {categoryExamples.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+              {categorySets.map((item) =>
+                <option key={item.id} value={item.id}>{setLabel(item)}</option>
               )}
             </select></label>
+            {example && <aside className="selection-example" role="region" aria-label="Описание примера">
+              <p id="selection-example-description" aria-live="polite">{example.description}</p>
+            </aside>}
             {buyer && <label>Профиль участка <select value={draft.gardenId} onChange={(event) => {
-              changePreset("");
-              update({gardenId: event.target.value});
+              update({...emptyPreferences, ...leaveExample(), exampleId: "", gardenId: event.target.value});
             }}>
-              <option value="">Ввести условия вручную</option>
+              <option value="">{example ? "Условия из примера" : "Ввести условия вручную"}</option>
               {setup.gardens.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
             </select></label>}
             {buyer && garden && <label>Профиль предпочтений <select value={draft.presetId} onChange={(event) => changePreset(event.target.value)}>
@@ -389,7 +432,8 @@ export function Wizard({buyer}: {buyer: boolean}) {
         <h2>Параметры подбора</h2>
         <dl>
           <div><dt>Категория</dt><dd>{setup.categories.find((category) => category.id === draft.categoryId)?.name ?? "—"}</dd></div>
-          <div><dt>Участок</dt><dd>{garden?.name ?? "Ручной ввод"}</dd></div>
+          {set && <div><dt>Набор критериев</dt><dd>{example?.title ?? setLabel(set)}</dd></div>}
+          <div><dt>Участок</dt><dd>{garden?.name ?? (example ? "Условия из примера" : "Ручной ввод")}</dd></div>
           <div><dt>Свет</dt><dd>{lightOptions.find(([value]) => value === conditions.lightCode)?.[1] ?? "Не указан"}</dd></div>
           <div><dt>Зимний минимум</dt><dd>{conditions.winterMin !== null ? `${numberText(conditions.winterMin)} °C` : "Не указан"}</dd></div>
           <div><dt>Бюджет</dt><dd>{draft.budget === "" ? "Без ограничения" : priceFormat.format(Number(draft.budget))}</dd></div>

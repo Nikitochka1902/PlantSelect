@@ -120,6 +120,18 @@ export interface Preset {
   weights: Record<string, string | 0>;
 }
 
+export interface SelectionExample {
+  id: string;
+  title: string;
+  description: string;
+  setId: string;
+  offerClass: string;
+  v: string;
+  conditions: Conditions;
+  settings: Settings;
+  weights: Preset["weights"];
+}
+
 export interface RankedPlant {
   plantId: string;
   plantLabel: string;

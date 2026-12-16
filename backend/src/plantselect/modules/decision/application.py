@@ -8,6 +8,7 @@ from secrets import token_urlsafe
 from uuid import UUID, uuid4
 
 from plantselect.decision_engine.fuzzy_vikor import ENGINE_VERSION
+from plantselect.demo_examples import published_examples
 from plantselect.messaging import Command, Event
 from plantselect.modules.decision.calculation import build_calculation_input, calculate_sensitivity, calculate_snapshot
 from plantselect.modules.decision.lifecycle import (
@@ -47,6 +48,10 @@ class RecommendationService:
     def __init__(self, unit_of_work, snapshot_unit_of_work):
         self.unit_of_work = unit_of_work
         self.snapshot_unit_of_work = snapshot_unit_of_work
+
+    def examples(self):
+        with self.snapshot_unit_of_work() as uow:
+            return published_examples(uow)
 
     def calculate(self, cmd, uow):
         if cmd.key is not None and cmd.owner_id is None:

@@ -30,6 +30,7 @@
 | GET, POST /categories | Все для GET, админ для POST | GET cursor, POST code/name | 200 список Category или 201 Category, 409/422 |
 | PATCH /categories/{id} | Админ | name, active, expectedVersion | 200 Category, 404/409/422 |
 | GET, POST /criteria/sets | Все для GET, админ для POST | GET categoryId, POST categoryId/provenance/expertIds/ratingScaleId?/weightScaleId? | 200 опубликованные версии, 201 CriterionSet, 409/422 |
+| GET /criteria/examples | Все | — | 200 учебные примеры в `items` |
 | GET, POST /linguistic-scales | Все для GET, админ для POST | GET purpose, POST code/purpose/terms | 200 опубликованные ScaleVersion, 201 ScaleVersion, 409/422 |
 | GET /expert-assessments | Эксперт или админ | plantId, criterionId, cursor | 200 свои ревизии для эксперта, все для админа |
 | GET /expert-assessments/{id}/revisions | Эксперт-автор или админ | id | 200 список ревизий, 404 |
@@ -56,6 +57,8 @@ UserPublic содержит id/email/roles/version, PlantCard — id/species/cul
 При запуске inline содержит объект условий участка, такой же как conditions в профиле. Если переданы и gardenId, и preferenceId, пресет должен принадлежать этому участку. overrides содержит settings и weights; при запуске обе карты дополняют сохранённый пресет. Для выключения критерия передайте 0. Для DEMO используется явный режим RESEARCH.
 
 Ключ Idempotency-Key действует для покупателя и одной операции. Повтор с тем же телом и ключом возвращает сохранённый результат со статусом 200. Использование ключа для другого запроса возвращает 409. Трасса включает snapshotHash, который сохраняется при повторе SNAPSHOT. LIVE создаёт новый снимок с актуальными данными.
+
+`GET /criteria/examples` возвращает имя и описание каждого учебного примера (`id`, `title`, `description`), ссылку на опубликованный набор (`setId`) и стартовые параметры расчёта (`offerClass`, `conditions`, `settings`, `weights`, `v`). Мастер использует `conditions` для поля `inline` и передаёт `settings` и `weights` в `overrides`. При отсутствии встроенного учебного набора возвращается пустой `items`.
 
 ## Анализ чувствительности
 

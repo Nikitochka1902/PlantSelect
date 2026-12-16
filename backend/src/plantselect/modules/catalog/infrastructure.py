@@ -13,6 +13,9 @@ class SqlCatalogRepository:
         query = select(categories).where(categories.c.id == category_id)
         return self.session.execute(query.with_for_update() if lock else query).mappings().one_or_none()
 
+    def active_category_id(self, code):
+        return self.session.scalar(select(categories.c.id).where(categories.c.code == code, categories.c.active))
+
     def categories(self, cursor, limit):
         query = select(categories).where(categories.c.active).order_by(categories.c.id).limit(limit)
         if cursor:

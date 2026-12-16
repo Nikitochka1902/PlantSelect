@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type Response } from '@playwright/test';
-import type { Recommendation, Trace } from '../src/selectionData';
+import type { Recommendation, SelectionExample, Trace } from '../src/selectionData';
 
 const noOriginLabel = /\bDEMO\b/i;
 const gardenName = 'Мой сад для подбора';
@@ -32,6 +32,7 @@ async function signIn(page: Page, email: string, password: string) {
 async function wizard(page: Page, budget: string, savedGarden?: string) {
   await page.goto('/#wizard');
   await expect(page.getByRole('heading', { name: 'Подбор для вашего сада' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Набор критериев' }).selectOption({ label: 'Учебный набор · вручную' });
   if (savedGarden) {
     await page.getByLabel('Профиль участка').selectOption({ label: savedGarden });
   }
@@ -298,4 +299,58 @@ test('T-E04 · сравнение весов и v сохраняет исход�
   ]);
   expect(await reopened.json()).toEqual(result);
   expect(await (await openTrace()).json()).toEqual(originalTrace);
+});
+
+test('Учебные примеры заполняют условия участка и позволяют рассчитать 20 сортов', async ({ page }) => {
+  await page.goto('/#wizard');
+  const examplesResponse = await page.request.get('/api/v1/criteria/examples');
+  expect(examplesResponse.ok()).toBe(true);
+  const { items } = await examplesResponse.json() as { items: SelectionExample[] };
+  expect(items.map((item) => item.title)).toEqual(['Пример 1', 'Пример 2', 'Пример 3']);
+  const picker = page.getByRole('combobox', { name: 'Набор критериев' });
+  const description = page.getByRole('region', { name: 'Описание примера' });
+  await expect(picker.locator('option:checked')).toHaveText('Пример 1');
+
+  const fields = [
+    ['winterMin', 'spinbutton', 'Минимум зимой, °C'],
+    ['lightCode', 'combobox', 'Освещённость'],
+    ['soilCode', 'combobox', 'Тип почвы'],
+    ['ph', 'spinbutton', 'Кислотность, pH'],
+    ['moistureCode', 'combobox', 'Влажность'],
+    ['area', 'spinbutton', 'Доступная площадь, м²'],
+    ['heightLimit', 'spinbutton', 'Предельная высота, м'],
+    ['widthLimit', 'spinbutton', 'Предельная ширина, м'],
+  ] as const;
+  for (const [index, example] of items.entries()) {
+    await picker.selectOption({ label: example.title });
+    await expect(description).toContainText(example.description);
+    const sentences = example.description.split(/[.!?](?:\s+|$)/).filter(Boolean);
+    expect(sentences.length).toBeGreaterThanOrEqual(3);
+    expect(sentences.length).toBeLessThanOrEqual(5);
+    for (const [field, role, name] of fields) {
+      const value = example.conditions[field];
+      if (value === null) throw new Error(`Missing ${field} in ${example.title}`);
+      await expect(page.getByRole(role, { name, exact: true })).toHaveValue(value);
+    }
+    if (index === 1) {
+      const ph = page.getByRole('spinbutton', { name: 'Кислотность, pH' });
+      await ph.fill('6.17');
+      await expect(ph).toHaveValue('6.17');
+    }
+  }
+
+  const wideExample = items[2];
+  await page.getByRole('button', { name: 'Далее', exact: true }).click();
+  await expect(page.getByRole('spinbutton', { name: 'Бюджет на растение, ₽' })).toHaveValue(wideExample.settings.maxBudget ?? '');
+  await expect(page.getByRole('combobox', { name: 'Класс предложения' })).toHaveValue(wideExample.offerClass);
+  await page.getByRole('button', { name: 'Далее', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Стратегия v' })).toHaveValue(String(Number(wideExample.v)));
+  const { result, response } = await runRecommendation(page);
+  const request = response.request().postDataJSON();
+  expect(request.setId).toBe(wideExample.setId);
+  expect(request.inline).toEqual(wideExample.conditions);
+  expect(request.overrides.weights).toEqual(wideExample.weights);
+  expect(result.ranking).toHaveLength(20);
+  expect(new Set(result.ranking.map((plant) => plant.plantId)).size).toBe(20);
+  await noVisibleOriginLabel(page);
 });
