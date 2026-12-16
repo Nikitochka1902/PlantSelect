@@ -19,7 +19,9 @@
 | GET /users/me | Вошедший | — | 200 UserPublic |
 | GET /users | Админ | status, role, cursor | 200 список UserPublic |
 | PATCH /users/{id}/roles | Админ | roles, expectedVersion | 200 UserPublic, 404/409/422 |
-| GET /plants | Все | categoryId, available, cursor | 200 список PlantCard, 422 |
+| GET /plants | Все | categoryId, available, q, cursor | 200 список PlantCard с полем offer, 422 |
+| GET /plants/offer-classes | Все | categoryId | 200 сопоставимые классы предложений, 404 |
+| GET /admin/plants | Админ | categoryId, cursor | 200 список сортов, включая черновики |
 | GET /admin/plants/{id} | Админ | id | 200 PlantDetail с любым статусом, 404 |
 | GET /plants/{id} | Все | id | 200 PlantDetail, 404 |
 | POST /plants | Админ | species, cultivar, categoryId, source, tradeName? | 201 PlantDetail, 409/422 |

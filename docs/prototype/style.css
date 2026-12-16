@@ -61,7 +61,7 @@ svg { width: 20px; height: 20px; flex: none; }
 .hero {
   position: relative; overflow: hidden; min-height: 410px; margin-block: 26px 0; border-radius: 22px;
   background: linear-gradient(90deg, #10271de0 0%, #142c20ba 32%, #10271d08 66%),
-    #183620 url("assets/hero.jpg") center 48% / cover no-repeat;
+    #183620 url("../../frontend/public/images/hero.jpg") center 48% / cover no-repeat;
   color: #fffdf2; display: flex; align-items: center;
 }
 .hero-content { padding: clamp(32px, 4.5vw, 65px); width: min(730px, 69%); }
@@ -91,7 +91,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select {
 .chip[aria-pressed="true"] { border-color: var(--forest); color: #fff; background: var(--forest); }
 .plant-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .plant-card { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
-.flower { background: #526946 url("assets/panicles.jpg") no-repeat; background-size: 200% auto; }
+.flower { background: #526946 url("../../frontend/public/images/panicles.jpg") no-repeat; background-size: 200% auto; }
 .flower-0 { background-position: left top; }
 .flower-1 { background-position: right top; }
 .flower-2 { background-position: left bottom; }

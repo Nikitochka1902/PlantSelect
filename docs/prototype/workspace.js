@@ -8,7 +8,7 @@
   const toast = document.querySelector("#toast");
   const sessionLink = document.querySelector("#session-link");
   const plantingCategory = "Гортензии метельчатые";
-  const demoSource = "DEMO · вымышленные условия питомника, версия 1";
+  const demoSource = "Учебный набор PlantSelect, версия 1";
   const sampleEmail = "demo@example.org";
   const rubles = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 0 });
   const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
@@ -197,7 +197,7 @@
     const completed = state.reviews.filter(item => item.revisions.length).length;
     const reviews = state.reviews.filter(item => state.expertFilter === "all" || !item.revisions.length);
     return `
-      <div class="notice"><span>Панель DEMO · Гортензии метельчатые</span><strong>Заполнено ${completed} из ${state.reviews.length}</strong></div>
+      <div class="notice"><span>Учебная панель · Гортензии метельчатые</span><strong>Заполнено ${completed} из ${state.reviews.length}</strong></div>
       <div class="toggle-row" aria-label="Заполненность">
         ${toggle("expert", "all", state.expertFilter, "Все критерии")}
         ${toggle("expert", "pending", state.expertFilter, "Требуют оценки")}
@@ -332,7 +332,7 @@
       return;
     }
     const item = record("preferences", id) || { garden: gardens[0].id, stock: true, winter: true };
-    dialog(id ? "Редактировать пресет" : "Новый пресет", "Набор DEMO · Контейнер 3 л · Возраст 2 года",
+    dialog(id ? "Редактировать пресет" : "Новый пресет", "Учебный набор · Контейнер 3 л · Возраст 2 года",
       `<form data-form="preference" data-id="${escape(id)}">
         <div class="form-grid">
           ${input("name", "Название пресета", item.name, 'required maxlength="100"', "field-wide")}
@@ -381,7 +381,7 @@
   function reviewEditor(id) {
     const item = record("reviews", id);
     const last = item.revisions.at(-1) || {};
-    dialog(`${item.plant} · Оценка`, `${item.criterion} · Панель DEMO`,
+    dialog(`${item.plant} · Оценка`, `${item.criterion} · Учебная панель`,
       `<form data-form="review" data-id="${id}">
         <div class="form-grid">
           ${select("term", "Термин шкалы", assessmentOptions, last.term ?? "", "field-wide", true)}

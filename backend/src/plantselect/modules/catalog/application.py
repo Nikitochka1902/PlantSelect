@@ -80,6 +80,17 @@ class CatalogService:
         with self.unit_of_work() as uow:
             return uow.catalog.page(**filters)
 
+    def cards(self, **filters):
+        with self.unit_of_work() as uow:
+            rows = uow.catalog.page(**filters)
+            selected = uow.catalog.card_offers([row["id"] for row in rows])
+            return [dict(row, offer=selected.get(row["id"])) for row in rows]
+
+    def offer_classes(self, category_id):
+        with self.unit_of_work() as uow:
+            self._active_category(uow, category_id)
+            return uow.catalog.offer_classes(category_id)
+
     def detail(self, plant_id, *, internal=False):
         with self.unit_of_work() as uow:
             row = uow.catalog.plant(plant_id)

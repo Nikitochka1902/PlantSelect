@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 
 from plantselect.modules.catalog.schema import categories, characteristics, images, offers, plants
 
@@ -23,7 +23,7 @@ class SqlCatalogRepository:
         query = select(plants).where(plants.c.id == plant_id)
         return self.session.execute(query.with_for_update() if lock else query).mappings().one_or_none()
 
-    def page(self, *, cursor, limit, category_id=None, available=None, internal=False):
+    def page(self, *, cursor, limit, category_id=None, available=None, internal=False, search=None):
         query = select(plants).join(categories).order_by(plants.c.id).limit(limit)
         if not internal:
             query = query.where(plants.c.status == "ACTIVE", categories.c.active)
@@ -31,9 +31,44 @@ class SqlCatalogRepository:
             query = query.where(plants.c.id > cursor)
         if category_id:
             query = query.where(plants.c.category_id == category_id)
+        if search:
+            term = search.strip().lower()
+            query = query.where(or_(
+                func.lower(plants.c.cultivar).contains(term, autoescape=True),
+                func.lower(plants.c.trade_name).contains(term, autoescape=True),
+            ))
         if available is not None:
             present = select(offers.c.id).where(offers.c.plant_id == plants.c.id, offers.c.available).exists()
             query = query.where(present if available else ~present)
+        return self.session.execute(query).mappings().all()
+
+    def card_offers(self, plant_ids):
+        if not plant_ids:
+            return {}
+        ranked = select(
+            offers,
+            func.row_number().over(
+                partition_by=offers.c.plant_id,
+                order_by=(offers.c.available.desc(), offers.c.price, offers.c.id),
+            ).label("position"),
+        ).where(offers.c.plant_id.in_(plant_ids)).subquery()
+        rows = self.session.execute(select(ranked).where(ranked.c.position == 1)).mappings()
+        return {
+            row["plant_id"]: {column.name: row[column.name] for column in offers.c if column.name != "plant_id"}
+            for row in rows
+        }
+
+    def offer_classes(self, category_id):
+        query = select(
+            offers.c.class_code.label("code"),
+            func.min(offers.c.container_l).label("container_l"),
+            func.min(offers.c.age_group).label("age_group"),
+        ).select_from(offers.join(plants).join(categories)).where(
+            plants.c.category_id == category_id, plants.c.status == "ACTIVE", categories.c.active,
+        ).group_by(offers.c.class_code).having(
+            func.count(offers.c.container_l.distinct()) == 1,
+            func.count(offers.c.age_group.distinct()) == 1,
+        ).order_by(offers.c.class_code)
         return self.session.execute(query).mappings().all()
 
     def decision_candidates(self, category_id, offer_class):

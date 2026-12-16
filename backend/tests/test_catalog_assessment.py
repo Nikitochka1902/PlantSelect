@@ -112,16 +112,31 @@ def test_catalog_write_versions_offer_visibility_and_events(database):
         assert result.json()["images"][0]["position"] == 0
         assert result.json()["version"] == 2
         assert client.patch(url, json={"expectedVersion": 1, "status": "DRAFT"}, headers=headers).status_code == 409
-        assert client.get(f"{BASE}/plants", params={"available": True}).json()["items"][0]["id"] == plant_id
+        card, = client.get(
+            f"{BASE}/plants", params={"available": True, "q": "fIXtURE"}
+        ).json()["items"]
+        assert card["id"] == plant_id
+        assert card["offer"]["id"] == first_offer and card["offer"]["price"] == "499.00"
+        assert not client.get(f"{BASE}/plants", params={"q": "%"}).json()["items"]
+        class_url = f"{BASE}/plants/offer-classes"
+        assert client.get(class_url, params={"categoryId": category_id}).json()["items"] == [
+            {"code": "C3-Y2", "containerL": "3.000", "ageGroup": "Y2"}
+        ]
         revised = client.patch(url, json={
-            "expectedVersion": 2, "offers": [dict(offer, price="599.00")],
+            "expectedVersion": 2, "offers": [
+                dict(offer, price="599.00"),
+                dict(offer, sku="FIX-SOLD", price="1.00", available=False),
+            ],
         }, headers=headers)
         assert revised.json()["offers"][0]["id"] == first_offer
         assert revised.json()["offers"][0]["price"] == "599.00"
+        card, = client.get(f"{BASE}/plants", params={"q": "Fixture"}).json()["items"]
+        assert card["offer"]["id"] == first_offer
         assert client.patch(f"{BASE}/categories/{category_id}", json={
             "expectedVersion": 1, "name": "Test", "active": False,
         }, headers=headers).status_code == 200
         assert client.get(url).status_code == 404
+        assert client.get(class_url, params={"categoryId": category_id}).status_code == 404
         with engine.connect() as connection:
             events = connection.scalars(select(outbox_messages.c.event_type).where(
                 outbox_messages.c.aggregate_id == plant_id

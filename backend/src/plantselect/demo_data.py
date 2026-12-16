@@ -33,7 +33,7 @@ DEMO_SCHEMA = "plantselect_demo"
 SCHEMA_MARKER = "PlantSelect demo data"
 CATEGORY = "HYDRANGEA_PANICULATA"
 OFFER_CLASS = "C3-Y2"
-SOURCE = "DEMO · вымышленные условия питомника, версия 1"
+SOURCE = "Учебный набор PlantSelect, версия 1"
 OBSERVED_AT = datetime(2026, 12, 15, tzinfo=timezone.utc)
 EXPERT_EMAILS = ("demo-agronomist@example.org", "demo-designer@example.org")
 CRITERIA = ("C3", "C5", "C6")

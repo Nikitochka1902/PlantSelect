@@ -189,6 +189,25 @@ class PlantPage(Schema):
     next_cursor: UUID | None
 
 
+class PublicPlantCard(PlantCard):
+    offer: OfferRead | None = None
+
+
+class PublicPlantPage(Schema):
+    items: list[PublicPlantCard]
+    next_cursor: UUID | None
+
+
+class OfferClass(Schema):
+    code: str
+    container_l: Decimal
+    age_group: str
+
+
+class OfferClasses(Schema):
+    items: list[OfferClass]
+
+
 class CategoryPage(Schema):
     items: list[CategoryRead]
     next_cursor: UUID | None
@@ -247,9 +266,17 @@ def edit_category(category_id: UUID, body: CategoryPatch, request: Request,
 @router.get("/plants")
 def plants(request: Request, category_id: Annotated[UUID | None, Query(alias="categoryId")] = None,
            available: bool | None = None, cursor: UUID | None = None,
-           limit: Annotated[int, Query(ge=1, le=100)] = 25) -> PlantPage:
-    rows = request.app.state.catalog.page(cursor=cursor, limit=limit + 1, category_id=category_id, available=available)
-    return PlantPage.model_validate(payload_page(rows, limit))
+           q: Annotated[str | None, Query(max_length=160)] = None,
+           limit: Annotated[int, Query(ge=1, le=100)] = 25) -> PublicPlantPage:
+    rows = request.app.state.catalog.cards(
+        cursor=cursor, limit=limit + 1, category_id=category_id, available=available, search=q,
+    )
+    return PublicPlantPage.model_validate(payload_page(rows, limit))
+
+
+@router.get("/plants/offer-classes")
+def offer_classes(request: Request, category_id: Annotated[UUID, Query(alias="categoryId")]) -> OfferClasses:
+    return OfferClasses.model_validate({"items": request.app.state.catalog.offer_classes(category_id)})
 
 
 @router.post("/plants", status_code=201)
@@ -345,6 +372,18 @@ def get_plant(plant_id: UUID, request: Request) -> PlantDetail:
 def get_internal_plant(plant_id: UUID, request: Request,
                        _: Annotated[User, Depends(read_admin)]) -> PlantDetail:
     return plant_detail(request.app.state.catalog.detail(plant_id, internal=True))
+
+
+@router.get("/admin/plants")
+def list_internal_plants(
+    request: Request,
+    _: Annotated[User, Depends(read_admin)],
+    category_id: Annotated[UUID | None, Query(alias="categoryId")] = None,
+    cursor: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PlantPage:
+    rows = request.app.state.catalog.page(cursor=cursor, limit=limit + 1, category_id=category_id, internal=True)
+    return PlantPage.model_validate(payload_page(rows, limit))
 
 
 @router.patch("/plants/{plant_id}")

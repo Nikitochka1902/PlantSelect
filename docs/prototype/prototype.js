@@ -93,7 +93,7 @@ function openPlant(plant, opener) {
       <p>${escapeHTML(descriptionByLabel[plant.label] ?? "Гортензия метельчатая.")}</p>
       <dl>
         <div><dt>Сорт</dt><dd>${escapeHTML(plant.cultivar)}</dd></div>
-        <div><dt>Предложение DEMO</dt><dd>${money.format(plant.price)}</dd></div>
+        <div><dt>Предложение</dt><dd>${money.format(plant.price)}</dd></div>
         <div><dt>Класс</dt><dd>Контейнер 3 л · 2 года</dd></div>
         <div><dt>Наличие в примере</dt><dd>${plant.available ? "В наличии" : "Нет в наличии"}</dd></div>
       </dl>
@@ -238,9 +238,9 @@ function renderResult() {
     ? `${countLabel(displayed.length)} в рейтинге · порядок по индексу Q`
     : "При бюджете 0 ₽ все демонстрационные предложения стоят дороже.";
   element("result-notice").textContent = state.sample === "reference"
-    ? "Показан заранее рассчитанный пример DEMO с бюджетом 2 000 ₽. Изменённые параметры доступны в мастере."
+    ? "Показан заранее рассчитанный учебный пример с бюджетом 2 000 ₽. Изменённые параметры доступны в мастере."
     : state.sample === "empty" ? "Демонстрационный сценарий с нулевым бюджетом."
-    : "Результат на данных DEMO · бюджет 2 000 ₽ · контейнер 3 л · 2 года";
+    : "Учебный расчёт · бюджет 2 000 ₽ · контейнер 3 л · 2 года";
   element("result-rows").innerHTML = displayed.map((item) => {
     const plant = plantById.get(item.plantId);
     return `<article class="panel result-card">
@@ -282,7 +282,7 @@ function renderComparison() {
     return;
   }
   const metrics = [
-    ["Предложение DEMO", (item) => money.format(item.offer.price)],
+    ["Предложение", (item) => money.format(item.offer.price)],
     ["Место по Q", (item) => item.rankQ], ["Индекс Q", (item) => text(item.q)],
     ["Суммарная потеря S", (item) => text(item.s)], ["Худший вклад R", (item) => text(item.r)],
     ["Компромисс", (item) => fixtures.compromise.includes(item.plantId) ? "Входит" : "Вне набора"],
